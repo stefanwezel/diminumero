@@ -47,3 +47,21 @@ def test_welsh_numeral_systems_keep_their_welsh_names():
     for locale in COMPLETE_LOCALES:
         assert TRANSLATIONS[locale]["number_system_name_cy_degol"] == "Degol"
         assert TRANSLATIONS[locale]["number_system_name_cy_ugeiniol"] == "Ugeiniol"
+
+
+def test_the_range_notes_take_the_values_the_app_passes():
+    """app.py formats these with (system, low, high) and (system, count, low, high).
+
+    The placeholder check above only compares each locale with English, so
+    English and every locale losing the count together would pass it, and a
+    30-number deck would be described as covering its whole range.
+    """
+    for key, values in [
+        ("number_system_partial_range_note", ("Ugeiniol", 21, 99)),
+        ("number_system_sparse_note", ("Ugeiniol", 37, 21, 99)),
+    ]:
+        for locale in COMPLETE_LOCALES:
+            text = TRANSLATIONS[locale][key]
+            assert text.count("{}") == len(values), f"{locale}/{key}"
+            rendered = text.format(*values)
+            assert all(str(v) in rendered for v in values), f"{locale}/{key}"

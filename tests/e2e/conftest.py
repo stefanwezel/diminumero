@@ -12,9 +12,10 @@ Chromium. Three rules every e2e test gets for free:
   kind of breakage no test-client test can see.
 - A login is a signed session cookie, not Auth0: ``person.login()``.
 
-The tests skip when Playwright or its browser isn't installed, as the PDF
-tests do without WeasyPrint's libraries; CI sets ``E2E_REQUIRED=1`` so a
-missing browser fails there instead of passing silently. Install it with
+The tests skip when Playwright's browser isn't installed, as the PDF tests
+do without WeasyPrint's libraries, and aren't collected at all without the
+Playwright package; CI sets ``E2E_REQUIRED=1`` so either fails there instead
+of passing silently. Install it with
 ``uv run playwright install --only-shell chromium``. ``E2E_HEADED=1`` shows
 the browser while a test runs, and ``E2E_SLOWMO=<ms>`` slows it down.
 """
@@ -31,6 +32,16 @@ import pytest
 from werkzeug.serving import make_server
 
 from app import app as flask_app
+
+# Every e2e module imports Playwright at the top, so without the package they
+# would be collection errors that stop the whole run. Leave them out instead
+# (pytest refuses a skip raised from a conftest), unless CI requires them.
+try:
+    import playwright.sync_api  # noqa: F401
+except ImportError:
+    if os.environ.get("E2E_REQUIRED"):
+        raise
+    collect_ignore_glob = ["test_*.py"]
 
 # Generous for a busy CI runner, short enough that a missing element fails
 # quickly rather than after Playwright's 30s default.
@@ -86,12 +97,8 @@ def _no_outside_hosts(monkeypatch):
 
 @pytest.fixture(scope="session")
 def browser():
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:  # pragma: no cover - dev dependency
-        if os.environ.get("E2E_REQUIRED"):
-            raise
-        pytest.skip("playwright is not installed")
+    from playwright.sync_api import sync_playwright
+
     pw = sync_playwright().start()
     try:
         launched = pw.chromium.launch(

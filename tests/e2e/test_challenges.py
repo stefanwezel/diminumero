@@ -126,11 +126,12 @@ def test_the_form_remembers_its_settings_and_share_puts_the_link_first(people):
     # The maker plays from their sender's page and is the board's first row.
     page.locator(".challenge-submit").click()
     expect(page).to_have_url(re.compile(r"/fr/quiz/advanced$"))
-    for _ in range(10):
+    for question in range(10):
+        expect(page.locator(".progress-info")).to_contain_text(f"{question + 1} / 10")
         number = int(page.locator(".number-display").inner_text())
+        # quiz_advanced.js submits a complete answer on its own; pressing Enter
+        # too could post it a second time, against the next question.
         page.locator("#answerInput").fill(FR[number])
-        page.locator("#answerInput").press("Enter")
-        page.wait_for_load_state()
     expect(page).to_have_url(link + "/result")
     expect(page.locator(".challenge-title")).to_have_text("You scored 10/10")
 

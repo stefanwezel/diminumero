@@ -232,6 +232,11 @@ def test_a_practice_round_scores_each_card(client):
         0,
         "0",
     )
+    assert (third.times_practiced, third.times_correct, third.recent_results) == (
+        1,
+        1,
+        "1",
+    )
     assert right.last_practiced_at is not None
     assert _days_since(right.last_practiced_at) < 0.01
 

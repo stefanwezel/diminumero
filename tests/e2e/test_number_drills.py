@@ -13,7 +13,7 @@ from playwright.sync_api import expect
 
 from languages import get_language_numbers
 
-from .helpers import prompt
+from .helpers import answer_easy, prompt
 
 ES = get_language_numbers("es")
 DE = get_language_numbers("de")
@@ -48,7 +48,7 @@ def test_a_wrong_easy_answer_says_what_was_right(page):
     page.goto("/es/numbers")
     page.locator("form:has(input[name=mode][value=easy]) button").click()
     answer = ES[prompt(page)]
-    page.locator(".option-btn", has_not_text=answer).first.click()
+    answer_easy(page, ES, right=False)
     expect(page.locator(".toast").first).to_contain_text(answer)
     expect(page.locator(".score-display")).to_contain_text("0 / 1")
 
@@ -80,9 +80,11 @@ def test_advanced_feedback_goes_word_by_word_and_submits_itself(page):
 
 
 def test_german_compounds_are_checked_part_by_part(page):
-    page.goto("/de/numbers?mode=advanced&range=21-29")
+    # 51-59: every answer is a compound with an umlaut (einundfünfzig).
+    page.goto("/de/numbers?mode=advanced&range=51-59")
     number = prompt(page)
-    answer = DE[number]  # e.g. "dreiundvierzig"
+    answer = DE[number]
+    assert "und" in answer and "ü" in answer
     unit_and = answer[: answer.index("und") + 3]
 
     field = page.locator("#answerInput")
@@ -91,14 +93,12 @@ def test_german_compounds_are_checked_part_by_part(page):
     expect(feedback).to_have_class(re.compile("feedback-progress"))
     expect(feedback.locator(".word-incorrect")).to_have_count(0)
 
-    # ASCII for umlauts and ß is accepted (normalize_text), and the live
-    # check knows where the compound went wrong.
+    # The live check knows where the compound went wrong, and ASCII for the
+    # umlaut is accepted (normalize_text).
     field.press_sequentially("zzz")
     expect(feedback).to_have_class(re.compile("feedback-error"))
     field.fill("")
-    field.press_sequentially(
-        answer.replace("ü", "ue").replace("ß", "ss").replace("ö", "oe")
-    )
+    field.press_sequentially(answer.replace("ü", "ue"))
     expect(page.locator(".score-display")).to_contain_text("1 / 1")
 
 
@@ -147,7 +147,7 @@ def test_reveal_shows_the_answer_and_its_note_and_insists_on_retyping(page):
 
 def test_exit_part_way_ends_on_the_results_page(page):
     page.goto("/es/numbers?mode=easy")
-    page.locator(".option-btn", has_text=ES[prompt(page)]).first.click()
+    answer_easy(page, ES)
     page.get_by_role("button", name="Exit").click()
     expect(page).to_have_url(re.compile(r"/es/results\??$"))
     expect(page.locator(".final-score .score-number")).to_have_text("1")

@@ -164,9 +164,25 @@ def test_verbs_found_on_index_cards_are_imported_only_once_ticked(me):
     expect(button).to_contain_text("1")
     eventually(verbs, ["comer"])
 
-    # Escape closes the checklist and adds nothing.
+    # Escape closes the checklist and adds nothing. The value already matches,
+    # so polling it can't see an import; watch for the request instead. Opening
+    # the list again asks the server for it, after anything Escape sent.
+    posts = []
+    page.on(
+        "request",
+        lambda r: posts.append(r) if r.method == "POST" else None,
+    )
     button.click()
     expect(modal).to_be_visible()
     page.keyboard.press("Escape")
     expect(modal).to_be_hidden()
+    button.click()
+    # Visible again means the new list has arrived: the old rows stay in the
+    # hidden modal until it does, and an Escape before that closes nothing.
+    expect(modal).to_be_visible()
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("vivir")
+    page.keyboard.press("Escape")
+    expect(modal).to_be_hidden()
+    assert posts == []
     eventually(verbs, ["comer"])
