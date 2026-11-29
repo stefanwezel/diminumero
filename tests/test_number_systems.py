@@ -107,24 +107,21 @@ def incomplete_traditional():
 class TestSingleSystemLanguagesAreUntouched:
     """The fourteen one-system languages must behave exactly as before."""
 
-    def test_every_language_reports_at_least_one_system(self):
+    def test_every_other_language_has_one_implicit_system(self):
         for code in AVAILABLE_LANGUAGES:
             assert len(get_number_systems(code)) >= 1
-
-    def test_undeclared_language_has_one_implicit_system(self):
-        systems = get_number_systems("es")
-        assert [s["key"] for s in systems] == [DEFAULT_NUMBER_SYSTEM]
+        assert [s["key"] for s in get_number_systems("es")] == [DEFAULT_NUMBER_SYSTEM]
         assert get_default_number_system("es") == DEFAULT_NUMBER_SYSTEM
-
-    def test_one_argument_call_still_works_for_every_language(self):
+        # The one-argument call every older caller makes still works.
         for code, info in AVAILABLE_LANGUAGES.items():
-            if not info.get("ready"):
-                continue
-            numbers = get_language_numbers(code)
-            assert numbers
-            assert numbers == get_language_numbers(
-                code, get_default_number_system(code)
-            )
+            if info.get("ready"):
+                numbers = get_language_numbers(code)
+                assert numbers == get_language_numbers(
+                    code, get_default_number_system(code)
+                )
+        # An unknown or another language's system falls back, never raises.
+        assert resolve_number_system("es", "traditional") == DEFAULT_NUMBER_SYSTEM
+        assert resolve_number_system("es", "nonsense") == DEFAULT_NUMBER_SYSTEM
 
     def test_no_system_markup_for_a_single_system_language(self, client):
         response = client.get("/es/numbers")
@@ -132,56 +129,29 @@ class TestSingleSystemLanguagesAreUntouched:
         assert "number-system-toggle" not in response.get_data(as_text=True)
         assert "number-system-note" not in response.get_data(as_text=True)
 
-    def test_unknown_system_falls_back_instead_of_raising(self):
-        assert resolve_number_system("es", "traditional") == DEFAULT_NUMBER_SYSTEM
-        assert resolve_number_system("es", "nonsense") == DEFAULT_NUMBER_SYSTEM
-
 
 class TestWelshDeclaration:
-    def test_welsh_declares_two_systems_and_defaults_to_decimal(self):
+    def test_welsh_declares_two_systems_and_the_traditional_covers_1_to_100(self):
         assert [s["key"] for s in get_number_systems("cy")] == [
             "decimal",
             "traditional",
         ]
         assert get_default_number_system("cy") == "decimal"
-
-    def test_decimal_deck_is_the_original_deck(self):
         assert get_language_numbers("cy", "decimal") == get_language_numbers("cy")
-
-    def test_traditional_deck_drops_unfilled_gaps(self):
         traditional = get_language_numbers("cy", "traditional")
-        assert traditional
+        assert set(traditional) == set(range(1, 101))
         assert all(word for word in traditional.values())
-        # The forms the review thread actually gave us.
-        assert traditional[20] == "ugain"
-        assert traditional[21] == "un ar hugain"
-        assert traditional[70] == "deg a thrigain"
 
-    def test_traditional_contains_no_invented_forms(self):
-        """Every served form is either a speaker's or the documented rule's.
-
-        The review round replaced "speakers said it verbatim" with a second
-        admissible warrant: a rule stated in a published reference. What is
-        still inadmissible is a form that exists only because this repo's
-        script typed it — so every entry outside the speaker list below must be
-        exactly what the rule produces, character for character.
-        """
+    def test_every_served_form_is_a_speakers_or_the_documented_rules(self):
+        """The review round admitted two warrants: speakers said it, or a
+        published reference states the rule. What is still inadmissible is a
+        form that exists only because this repo's script typed it, so every
+        entry outside the speaker list must be exactly what the rule
+        produces, and the speakers' forms are never quietly rewritten."""
         served = get_language_numbers("cy", "traditional")
-        rule_form = generator._rule_form
         for number, word in served.items():
-            if number in SPEAKER_VERIFIED:
-                continue
-            assert word == rule_form(number), number
-
-    def test_speaker_verified_forms_are_unchanged(self):
-        """The forms people gave us are not quietly rewritten by a rule."""
-        served = get_language_numbers("cy", "traditional")
-        for number, word in SPEAKER_VERIFIED.items():
-            assert served[number] == word
-
-    def test_the_deck_now_covers_one_to_a_hundred(self):
-        served = get_language_numbers("cy", "traditional")
-        assert set(served) == set(range(1, 101))
+            expected = SPEAKER_VERIFIED.get(number) or generator._rule_form(number)
+            assert word == expected, number
 
 
 class TestCompletenessGate:
@@ -502,21 +472,18 @@ class TestUsageWeighting:
     is a small budget, so the drill spends it accordingly.
     """
 
-    def test_the_traditional_deck_declares_weights(self):
+    def test_only_the_traditional_deck_is_weighted_and_dates_come_first(self):
         weights = get_number_usage_weights("cy", "traditional")
-        assert weights
         assert set(weights) == set(get_language_numbers("cy", "traditional"))
-
-    def test_dates_outrank_museum_pieces(self):
-        weights = get_number_usage_weights("cy", "traditional")
         assert weights[21] > weights[45] > weights[39]
-
-    def test_the_decimal_system_is_unweighted(self):
-        assert get_number_usage_weights("cy", "decimal") is None
-
-    def test_other_languages_declare_nothing(self):
-        for code in ("es", "de", "ja", "ga"):
-            assert get_number_usage_weights(code) is None
+        for code, system in (
+            ("cy", "decimal"),
+            ("es", None),
+            ("de", None),
+            ("ja", None),
+            ("ga", None),
+        ):
+            assert get_number_usage_weights(code, system) is None, code
 
     def test_the_drill_spends_its_questions_on_what_people_say(self):
         """Sampled, because the weighting is only meaningful in aggregate."""

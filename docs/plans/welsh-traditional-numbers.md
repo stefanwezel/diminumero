@@ -77,7 +77,8 @@ through that function or fork every consumer — which decides Phase 2's answer.
 **For numerals: none. Plainly none.** No language in `AVAILABLE_LANGUAGES` declares a
 register or system; no deck carries a gendered variant, an ordinal, or a second accepted
 spelling. Even the data-integrity test assumes one canonical string per number
-(`tests/test_quiz_logic.py:307-314` asserts >95 % of values are unique).
+(`tests/test_quiz_logic.py::test_every_ready_deck_is_clean` asserts >95 % of the Spanish
+deck's values are unique).
 
 Four *structural* precedents elsewhere in the repo are directly extendable, and the
 design below extends all four rather than inventing anything:

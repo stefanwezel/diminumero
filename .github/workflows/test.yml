@@ -28,5 +28,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 poppler-utils
 
+      # The browser the end-to-end tests (tests/e2e) drive, and the system
+      # libraries it needs.
+      - name: Install the Playwright browser
+        run: uv run playwright install --with-deps --only-shell chromium
+
+      # E2E_REQUIRED turns a missing browser into a failure here; locally the
+      # e2e tests skip without one, as the PDF tests do without WeasyPrint.
       - name: Run tests
         run: uv run pytest
+        env:
+          E2E_REQUIRED: "1"

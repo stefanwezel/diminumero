@@ -33,6 +33,18 @@ flask_app.config["WORKSHEET_PDF_CACHE_DIR"] = None
 flask_app.config["WORKSHEET_PDF_BUDGET"] = 0
 
 
+from sqlalchemy import event  # noqa: E402
+
+with flask_app.app_context():
+
+    @event.listens_for(db.engine, "connect")
+    def _fast_sqlite(dbapi_conn, _record):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA synchronous=OFF")
+        cur.execute("PRAGMA journal_mode=MEMORY")
+        cur.close()
+
+
 @pytest.fixture(autouse=True)
 def _db_setup():
     """Recreate tables around every test for clean isolation."""

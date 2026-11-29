@@ -1,21 +1,26 @@
-"""Tests for Flask application."""
+"""The number drills through the test client, journey by journey.
+
+Each test walks a path a learner takes (the landing page to a language's
+menu, a whole round to its results, a revealed answer retyped) and checks
+everything along the way, rather than one assertion per request. The browser
+side of the same paths (the scripts) is tests/e2e/test_number_drills.py.
+"""
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
+
 from app import app as flask_app
 from config import QUESTIONS_PER_QUIZ
-from languages import get_language_numbers
 from languages.config import AVAILABLE_LANGUAGES
 
-# Load Spanish numbers for testing
-NUMBERS = get_language_numbers("es")
+READY = sorted(code for code, info in AVAILABLE_LANGUAGES.items() if info.get("ready"))
 
 
 @pytest.fixture
 def app():
-    """Create application for testing."""
     flask_app.config["TESTING"] = True
     flask_app.config["SECRET_KEY"] = "test-secret-key"
     return flask_app
@@ -23,494 +28,183 @@ def app():
 
 @pytest.fixture
 def client(app):
-    """Create test client."""
     return app.test_client()
 
 
-class TestIndexRoute:
-    """Tests for language selection page."""
+def html(response):
+    return response.get_data(as_text=True)
 
-    def test_index_loads(self, client):
-        """Test that language selection page loads successfully."""
-        response = client.get("/")
-        assert response.status_code == 200
 
-    def test_index_contains_language_selection(self, client):
-        """Test that index page contains language selection."""
-        response = client.get("/")
-        data = response.data.decode("utf-8")
-        # Should have Spanish and Nepalese options - check for native names
-        assert "español" in data.lower() or "नेपाली" in data
+def flashes(client):
+    with client.session_transaction() as sess:
+        return [category for category, _ in sess.get("_flashes", [])]
 
-    def test_index_conjugation_cta_opens_language_picker(self, client):
-        """Logged in, the conjugation CTA opens a picker listing every
-        conjugation language instead of linking straight to one."""
+
+def test_landing_page_to_a_language_menu(client):
+    page = html(client.get("/"))
+    with client.session_transaction() as sess:
+        assert sess["language"] == "en"
+    # Every ready language goes straight to its number practice…
+    for code in READY:
+        assert f'href="/{code}/numbers"' in page, code
+    # …and Spanish, which has all three, lists numbers, listening, verbs.
+    corner = page.split('class="card-corner-actions"')[1].split("</div>")[0]
+    assert corner.index("/es/numbers") < corner.index("/es/listening")
+    assert corner.index("/es/listening") < corner.index("/es/conjugate")
+    assert "Spanish, English, Italian and German verb conjugation" in page
+    # The conjugation picker is for someone with an account.
+    assert "conjugate-lang-modal" not in page
+    with client.session_transaction() as sess:
+        sess["user"] = {"sub": "auth0|user-1", "name": "Ada"}
+    page = html(client.get("/"))
+    assert "conjugate-lang-modal" in page
+    for code in ("es", "en", "it", "de"):
+        assert f"/{code}/conjugate" in page
+
+    menu = html(client.get("/es"))
+    for link in ("/es/numbers", "/es/learn", "/es/learn/conjugations"):
+        assert link in menu
+
+    # The number-practice page configures a drill; it doesn't start one.
+    numbers = html(client.get("/es/numbers"))
+    for mode in ("easy", "advanced", "hardcore"):
+        assert f'name="mode" value="{mode}"' in numbers
+    assert "magnitude-slider" in numbers and "magnitude-hidden-input" in numbers
+    with client.session_transaction() as sess:
+        assert "current_number" not in sess
+
+
+@pytest.mark.parametrize(
+    "path, says_so",
+    [
+        ("/klingon", True),
+        ("/notalang/numbers", True),
+        ("/invalid/learn", False),
+        ("/invalid/results", False),
+        # A quiz page with no round started.
+        ("/es/quiz/easy", False),
+        ("/es/quiz/advanced", False),
+        ("/es/quiz/hardcore", False),
+    ],
+)
+def test_nowhere_to_be_goes_back_to_the_start(client, path, says_so):
+    response = client.get(path)
+    assert response.status_code == 302
+    assert response.location.endswith("/")
+    assert ("error" in flashes(client)) is says_so
+
+
+def test_start_reads_its_form_defensively(client):
+    for level, stored in (("3", 3), (None, 1), ("abc", 1), ("9", 1)):
+        data = {"mode": "easy"} | ({"magnitude_level": level} if level else {})
+        assert client.post("/es/start", data=data).location.endswith("/es/quiz/easy")
         with client.session_transaction() as sess:
-            sess["user"] = {"sub": "auth0|user-1", "name": "Ada"}
-        data = client.get("/").data.decode("utf-8")
-        assert "conjugate-lang-modal" in data
-        for code in ("es", "en", "it", "de"):
-            assert f"/{code}/conjugate" in data
-
-    def test_index_no_language_picker_when_logged_out(self, client):
-        data = client.get("/").data.decode("utf-8")
-        assert "conjugate-lang-modal" not in data
-
-    def test_index_seo_mentions_all_conjugation_languages(self, client):
-        data = client.get("/").data.decode("utf-8")
-        assert "Spanish, English, Italian and German verb conjugation" in data
-
-    def test_learn_conjugations_seo_localized_per_ui_language(self, client):
-        """The learn-conjugation SEO keys exist per learn language in every
-        UI block that had the old Spanish-only key (no English fallback)."""
-        with client.session_transaction() as sess:
-            sess["language"] = "it"
-        data = client.get("/de/learn/conjugations").data.decode("utf-8")
-        assert "Impara la coniugazione dei verbi tedeschi" in data
-
-    def test_every_ready_language_card_shortcuts_to_number_practice(self, client):
-        """Listening and verbs had a corner shortcut; the section every
-        language has did not, so the one universal drill was the only one that
-        took two clicks."""
-        data = client.get("/").data.decode("utf-8")
-        for code, info in AVAILABLE_LANGUAGES.items():
-            if info.get("ready"):
-                assert f'href="/{code}/numbers"' in data, code
-
-    def test_card_shortcuts_run_numbers_listening_verbs(self, client):
-        """Spanish is the one card carrying all three, so it is where the
-        order is visible."""
-        data = client.get("/").data.decode("utf-8")
-        corner = data.split('class="card-corner-actions"')[1].split("</div>")[0]
-        assert corner.index("/es/numbers") < corner.index("/es/listening")
-        assert corner.index("/es/listening") < corner.index("/es/conjugate")
-
-    def test_number_shortcut_opens_the_overview_not_a_drill(self, client):
-        """It points at the config screen, so no drill is seeded by a click on
-        the landing page."""
-        response = client.get("/es/numbers")
-        assert response.status_code == 200
-        with client.session_transaction() as sess:
-            assert "current_number" not in sess
-
-    def test_index_sets_default_language(self, client):
-        """Test that index sets default UI language to English."""
-        with client.session_transaction() as sess:
-            # Clear session
-            sess.clear()
-
-        response = client.get("/")
-        assert response.status_code == 200
-
-        with client.session_transaction() as sess:
-            assert sess.get("language") == "en"
+            assert sess["magnitude_level"] == stored
+    assert client.post("/es/start", data={"mode": "nope"}).location.endswith("/es")
+    assert client.post("/invalid/start", data={"mode": "easy"}).location.endswith("/")
 
 
-class TestModeSelection:
-    """Tests for mode selection page."""
-
-    def test_mode_selection_loads(self, client):
-        """Test that mode selection page loads for Spanish."""
-        response = client.get("/es")
-        assert response.status_code == 200
-
-    def test_mode_selection_links_to_numbers(self, client):
-        """The language menu links to the dedicated number-practice page."""
-        response = client.get("/es")
-        assert response.status_code == 200
-        assert "/es/numbers" in response.data.decode("utf-8")
-
-    def test_number_modes_page_loads(self, client):
-        """The number-practice page loads for Spanish."""
-        response = client.get("/es/numbers")
-        assert response.status_code == 200
-
-    def test_number_modes_contains_modes(self, client):
-        """Test that the number-practice page contains game modes."""
-        response = client.get("/es/numbers")
-        data = response.data.decode("utf-8")
-        # Should have mode selection forms (in German or English)
-        assert "easy" in data.lower() or "einfach" in data.lower()
-        assert "advanced" in data.lower() or "schwierig" in data.lower()
-
-    def test_number_modes_invalid_language_rejected(self, client):
-        """Invalid language codes are rejected on the number-practice page."""
-        response = client.get("/notalang/numbers", follow_redirects=True)
-        assert response.status_code == 200
-
-    def test_invalid_language_rejected(self, client):
-        """Test that invalid language codes are rejected."""
-        response = client.get("/invalid", follow_redirects=True)
-        # Should redirect to language selection
-        assert response.status_code == 200
-        data = response.data.decode("utf-8")
-        # Should be back at language selection - check for native names which are always present
-        assert "español" in data.lower() or "नेपाली" in data
-
-    def test_disabled_language_rejected(self, client):
-        """Test that disabled languages (like Nepalese) are rejected."""
-        response = client.get("/ne", follow_redirects=True)
-        # Should redirect to language selection
-        assert response.status_code == 200
-
-
-class TestLanguageSwitching:
-    """Tests for language switching."""
-
-    def test_switch_to_english(self, client):
-        """Test switching to English."""
-        response = client.get("/set_language/en", follow_redirects=False)
-        assert response.status_code in [301, 302]  # Redirect
-
-        with client.session_transaction() as sess:
-            assert sess.get("language") == "en"
-
-    def test_switch_to_german(self, client):
-        """Test switching to German."""
-        response = client.get("/set_language/de", follow_redirects=False)
-        assert response.status_code in [301, 302]  # Redirect
-
-        with client.session_transaction() as sess:
-            assert sess.get("language") == "de"
-
-    def test_invalid_language_ignored(self, client):
-        """Test that invalid language codes are ignored."""
-        with client.session_transaction() as sess:
-            sess["language"] = "de"
-
-        response = client.get("/set_language/invalid", follow_redirects=False)
-        assert response.status_code in [301, 302]  # Still redirects
-
-        with client.session_transaction() as sess:
-            # Language should remain unchanged
-            assert sess.get("language") == "de"
-
-
-class TestStartQuiz:
-    """Tests for starting quiz."""
-
-    def test_start_easy_mode(self, client):
-        """Test starting easy mode quiz."""
-        response = client.post(
-            "/es/start", data={"mode": "easy"}, follow_redirects=False
+@pytest.mark.parametrize(
+    "mode, lang", [("easy", "en"), ("advanced", "es"), ("hardcore", "de")]
+)
+def test_a_whole_round_to_the_results(client, mode, lang):
+    response = client.post(f"/{lang}/start", data={"mode": mode})
+    assert response.location.endswith(f"/{lang}/quiz/{mode}")
+    with client.session_transaction() as sess:
+        assert (sess["mode"], sess["learn_language"]) == (mode, lang)
+        assert (sess["score"], sess["total_questions"], sess["asked_numbers"]) == (
+            0,
+            0,
+            [],
         )
-        assert response.status_code in [301, 302]
-        assert "/es/quiz/easy" in response.location
 
+    asked = []
+    for question in range(QUESTIONS_PER_QUIZ):
+        page = html(client.get(f"/{lang}/quiz/{mode}"))
         with client.session_transaction() as sess:
-            assert sess.get("mode") == "easy"
-            assert sess.get("learn_language") == "es"
-            assert sess.get("score") == 0
-            assert sess.get("total_questions") == 0
-            assert sess.get("asked_numbers") == []
-
-    def test_start_advanced_mode(self, client):
-        """Test starting advanced mode quiz."""
-        response = client.post(
-            "/es/start", data={"mode": "advanced"}, follow_redirects=False
-        )
-        assert response.status_code in [301, 302]
-        assert "/es/quiz/advanced" in response.location
-
+            number, answer = sess["current_number"], sess["correct_answer"]
+            options = sess.get("current_options")
+        assert f"{question + 1} / {QUESTIONS_PER_QUIZ}" in page
+        assert f">{number}<" in page
+        if mode == "easy":
+            assert len(options) == 4 and answer in options
+        # A reload shows the same question (and options), not a new one.
+        client.get(f"/{lang}/quiz/{mode}")
         with client.session_transaction() as sess:
-            assert sess.get("mode") == "advanced"
-            assert sess.get("learn_language") == "es"
+            assert sess["current_number"] == number
+            assert sess.get("current_options") == options
+        asked.append(number)
 
-    def test_hardcore_mode(self, client):
-        """Test that hardcore mode works."""
-        response = client.post(
-            "/es/start", data={"mode": "hardcore"}, follow_redirects=False
-        )
-        assert response.status_code in [301, 302]
-        assert "/es/quiz/hardcore" in response.location
+        right = question % 3 != 0
+        reply = answer if right else "zzz"
+        if right and mode != "easy":
+            reply = f"  {answer.upper()} "  # typed answers are normalised
+        response = client.post(f"/{lang}/quiz/{mode}", data={"answer": reply})
+        if right and lang == "en":
+            # flash_correct adds the "!"; the expression mustn't add another.
+            assert "Correct! 🎉" in html(client.get(f"/{lang}/quiz/{mode}"))
 
-    def test_invalid_mode_rejected(self, client):
-        """Test that invalid mode is rejected."""
-        response = client.post(
-            "/es/start", data={"mode": "invalid"}, follow_redirects=True
-        )
-        assert response.status_code == 200
-        # Should redirect back to mode selection with error
-
-    def test_invalid_language_in_start(self, client):
-        """Test that invalid language in start is rejected."""
-        response = client.post(
-            "/invalid/start", data={"mode": "easy"}, follow_redirects=True
-        )
-        assert response.status_code == 200
+    assert len(set(asked)) == QUESTIONS_PER_QUIZ
+    assert response.location.endswith(f"/{lang}/results")
+    results = html(client.get(f"/{lang}/results"))
+    assert '<span class="score-number">6</span>' in results
+    assert "60 %" in results
 
 
-class TestMagnitudeLevel:
-    """Tests for magnitude level (order-of-magnitude dial)."""
+def test_feedback_expressions_leave_the_exclamation_mark_to_the_flash():
+    for code, info in AVAILABLE_LANGUAGES.items():
+        assert not info["feedback_expression"].endswith("!"), code
 
-    def test_magnitude_level_stored_in_session(self, client):
-        """Test that magnitude level is stored in session from form."""
-        client.post("/es/start", data={"mode": "easy", "magnitude_level": "3"})
+
+def test_a_revealed_answer_must_be_retyped_before_moving_on(client):
+    client.post("/es/start", data={"mode": "advanced"})
+    client.get("/es/quiz/advanced")
+    page = html(
+        client.post("/es/quiz/advanced", data={"reveal": "1"}, follow_redirects=True)
+    )
+    with client.session_transaction() as sess:
+        answer = sess["correct_answer"]
+        assert sess["current_revealed"] is True
+        assert (sess["score"], sess["total_questions"]) == (0, 1)
+    assert f'data-correct-answer="{answer}"' in page
+
+    # The server holds the line even without the page's script.
+    client.post("/es/quiz/advanced", data={"next": "1", "answer": "zzz"})
+    with client.session_transaction() as sess:
+        assert sess["current_revealed"] is True and sess["correct_answer"] == answer
+    client.post("/es/quiz/advanced", data={"next": "1", "answer": answer})
+    with client.session_transaction() as sess:
+        assert sess["current_revealed"] is False and "current_number" not in sess
+        assert (sess["score"], sess["total_questions"]) == (0, 1)
+
+
+def test_set_language_switches_and_ignores_the_unknown(client):
+    for code in ("de", "en", "invalid"):
+        assert client.get(f"/set_language/{code}").status_code == 302
         with client.session_transaction() as sess:
-            assert sess.get("magnitude_level") == 3
-
-    def test_magnitude_level_default_is_1(self, client):
-        """Test that default magnitude level is 1 when not provided."""
-        client.post("/es/start", data={"mode": "easy"})
-        with client.session_transaction() as sess:
-            assert sess.get("magnitude_level") == 1
-
-    def test_magnitude_level_invalid_defaults_to_1(self, client):
-        """Test that invalid magnitude level values default to 1."""
-        client.post("/es/start", data={"mode": "easy", "magnitude_level": "abc"})
-        with client.session_transaction() as sess:
-            assert sess.get("magnitude_level") == 1
-
-    def test_magnitude_level_out_of_range_defaults_to_1(self, client):
-        """Test that out-of-range magnitude level defaults to 1."""
-        client.post("/es/start", data={"mode": "easy", "magnitude_level": "9"})
-        with client.session_transaction() as sess:
-            assert sess.get("magnitude_level") == 1
-
-    def test_number_modes_contains_magnitude_dial(self, client):
-        """Test that the number-practice page contains the magnitude dial."""
-        response = client.get("/es/numbers")
-        data = response.data.decode("utf-8")
-        assert "magnitude-slider" in data
-        assert "magnitude-hidden-input" in data
+            assert sess["language"] == ("en" if code == "invalid" else code)
 
 
-class TestQuizEasy:
-    """Tests for easy mode quiz."""
-
-    def test_quiz_easy_requires_session(self, client):
-        """Test that easy quiz requires proper session."""
-        response = client.get("/es/quiz/easy")
-        # Should redirect if no session
-        assert response.status_code in [200, 301, 302]
-
-    def test_quiz_easy_displays_question(self, client):
-        """Test that easy quiz displays a question."""
-        # Start quiz first
-        client.post("/es/start", data={"mode": "easy"})
-
-        response = client.get("/es/quiz/easy")
-        assert response.status_code == 200
-        data = response.data.decode("utf-8")
-
-        # Should have a number displayed
-        assert any(char.isdigit() for char in data)
-
-    def test_quiz_easy_answer_submission(self, client):
-        """Test submitting an answer in easy mode."""
-        # Start quiz
-        client.post("/es/start", data={"mode": "easy"})
-
-        # Get first question
-        client.get("/es/quiz/easy")
-
-        # Submit an answer (any valid Spanish number)
-        with client.session_transaction() as sess:
-            correct_answer = sess.get("correct_answer")
-
-        response = client.post(
-            "/es/quiz/easy", data={"answer": correct_answer}, follow_redirects=True
-        )
-        assert response.status_code == 200
-
-    @pytest.mark.parametrize("lang_code", sorted(AVAILABLE_LANGUAGES))
-    def test_feedback_expression_leaves_the_exclamation_mark_to_the_flash(
-        self, lang_code
-    ):
-        """flash_correct is "{}! 🎉", so a "!" here would show as "Correct!! 🎉"."""
-        assert not AVAILABLE_LANGUAGES[lang_code]["feedback_expression"].endswith("!")
-
-    def test_quiz_easy_correct_flash_has_one_exclamation_mark(self, client):
-        client.post("/en/start", data={"mode": "easy"})
-        client.get("/en/quiz/easy")
-        with client.session_transaction() as sess:
-            correct_answer = sess.get("correct_answer")
-        response = client.post(
-            "/en/quiz/easy", data={"answer": correct_answer}, follow_redirects=True
-        )
-        assert "Correct! 🎉" in response.get_data(as_text=True)
-
-    def test_quiz_easy_refresh_same_question(self, client):
-        """Test that refreshing the page keeps the same question and options."""
-        # Start quiz
-        client.post("/es/start", data={"mode": "easy"})
-
-        # Get first question
-        response1 = client.get("/es/quiz/easy")
-        assert response1.status_code == 200
-
-        # Get the question and options from session
-        with client.session_transaction() as sess:
-            question1 = sess.get("current_number")
-            answer1 = sess.get("correct_answer")
-            options1 = sess.get("current_options")
-
-        # Refresh the page (GET again without submitting)
-        response2 = client.get("/es/quiz/easy")
-        assert response2.status_code == 200
-
-        # Question and options should be the same
-        with client.session_transaction() as sess:
-            question2 = sess.get("current_number")
-            answer2 = sess.get("correct_answer")
-            options2 = sess.get("current_options")
-
-        assert question1 == question2
-        assert answer1 == answer2
-        assert options1 == options2  # Options must be identical
+def test_learn_pages(client):
+    assert client.get("/es/learn").status_code == 200
+    assert "-ar" in html(client.get("/es/learn/conjugations"))
+    assert "Präteritum" in html(client.get("/de/learn/conjugations"))
+    # French has no conjugation materials: back to its menu.
+    response = client.get("/fr/learn/conjugations")
+    assert response.status_code == 302 and response.location.endswith("/fr")
+    # The page is titled in the UI language, about the language taught.
+    with client.session_transaction() as sess:
+        sess["language"] = "it"
+    assert "Impara la coniugazione dei verbi tedeschi" in html(
+        client.get("/de/learn/conjugations")
+    )
 
 
-class TestQuizAdvanced:
-    """Tests for advanced mode quiz."""
-
-    def test_quiz_advanced_requires_session(self, client):
-        """Test that advanced quiz requires proper session."""
-        response = client.get("/es/quiz/advanced")
-        # Should redirect if no session
-        assert response.status_code in [200, 301, 302]
-
-    def test_quiz_advanced_displays_question(self, client):
-        """Test that advanced quiz displays a question."""
-        # Start quiz first
-        client.post("/es/start", data={"mode": "advanced"})
-
-        response = client.get("/es/quiz/advanced")
-        assert response.status_code == 200
-        data = response.data.decode("utf-8")
-
-        # Should have an input field
-        assert "input" in data.lower()
-
-    def test_quiz_advanced_refresh_same_question(self, client):
-        """Test that refreshing the page keeps the same question in advanced mode."""
-        # Start quiz
-        client.post("/es/start", data={"mode": "advanced"})
-
-        # Get first question
-        response1 = client.get("/es/quiz/advanced")
-        assert response1.status_code == 200
-
-        # Get the question from session
-        with client.session_transaction() as sess:
-            question1 = sess.get("current_number")
-            answer1 = sess.get("correct_answer")
-
-        # Refresh the page (GET again without submitting)
-        response2 = client.get("/es/quiz/advanced")
-        assert response2.status_code == 200
-
-        # Question should be the same
-        with client.session_transaction() as sess:
-            question2 = sess.get("current_number")
-            answer2 = sess.get("correct_answer")
-
-        assert question1 == question2
-        assert answer1 == answer2
-
-    def test_reveal_requires_retyping_answer(self, client):
-        """After reveal, advancing is gated on retyping the shown answer."""
-        client.post("/es/start", data={"mode": "advanced"})
-        client.get("/es/quiz/advanced")
-
-        # Reveal the current question
-        client.post("/es/quiz/advanced", data={"reveal": "1"})
-        with client.session_transaction() as sess:
-            assert sess.get("current_revealed") is True
-            answer = sess.get("correct_answer")
-
-        # A wrong retype keeps the question mounted and revealed
-        client.post("/es/quiz/advanced", data={"next": "1", "answer": "zzz"})
-        with client.session_transaction() as sess:
-            assert sess.get("current_revealed") is True
-            assert sess.get("correct_answer") == answer
-
-        # The correct retype advances (clears the current question)
-        client.post("/es/quiz/advanced", data={"next": "1", "answer": answer})
-        with client.session_transaction() as sess:
-            assert sess.get("current_revealed") is False
-            assert "current_number" not in sess
-
-
-class TestResultsPage:
-    """Tests for results page."""
-
-    def test_results_display(self, client):
-        """Test that results page displays score and percentage."""
-        score = max(1, QUESTIONS_PER_QUIZ // 2)
-        with client.session_transaction() as sess:
-            sess["score"] = score
-            sess["total_questions"] = score
-            sess["mode"] = "easy"
-            sess["learn_language"] = "es"
-
-        response = client.get("/es/results")
-        assert response.status_code == 200
-        data = response.data.decode("utf-8")
-
-        expected_pct = round(score / QUESTIONS_PER_QUIZ * 100)
-        assert str(score) in data
-        assert str(QUESTIONS_PER_QUIZ) in data
-        assert f"{expected_pct} %" in data
-
-    def test_results_percentage_calculation(self, client):
-        """Test that a perfect score shows 100%."""
-        with client.session_transaction() as sess:
-            sess["score"] = QUESTIONS_PER_QUIZ
-            sess["total_questions"] = QUESTIONS_PER_QUIZ
-            sess["learn_language"] = "es"
-
-        response = client.get("/es/results")
-        assert response.status_code == 200
-        data = response.data.decode("utf-8")
-
-        assert "100 %" in data
-
-    def test_results_without_language_redirects(self, client):
-        """Test that results page redirects without language."""
-        with client.session_transaction() as sess:
-            sess["score"] = 5
-            sess["total_questions"] = 5
-
-        response = client.get("/es/results", follow_redirects=True)
-        # Should redirect to language selection
-        assert response.status_code == 200
-
-
-class TestLearnPage:
-    """Tests for learn page."""
-
-    def test_learn_page_loads_spanish(self, client):
-        """Test that learn page loads for Spanish."""
-        response = client.get("/es/learn")
-        assert response.status_code == 200
-
-    def test_learn_page_invalid_language(self, client):
-        """Test that learn page handles invalid language."""
-        response = client.get("/invalid/learn", follow_redirects=True)
-        assert response.status_code == 200
-
-    def test_learn_conjugations_loads_spanish(self, client):
-        """The conjugation learn page loads for Spanish."""
-        response = client.get("/es/learn/conjugations")
-        assert response.status_code == 200
-        assert b"-ar" in response.data
-
-    def test_learn_conjugations_loads_german(self, client):
-        """The conjugation learn page loads for German."""
-        response = client.get("/de/learn/conjugations")
-        assert response.status_code == 200
-        assert "Präteritum".encode() in response.data
-
-    def test_learn_conjugations_unavailable_language(self, client):
-        """A language without conjugation materials redirects to mode selection."""
-        response = client.get("/fr/learn/conjugations", follow_redirects=False)
-        assert response.status_code == 302
-        assert "/fr" in response.headers["Location"]
-
-    def test_mode_selection_links_to_conjugation_learn(self, client):
-        """The Spanish mode page surfaces the 'Learn conjugations' card."""
-        response = client.get("/es")
-        assert b"/es/learn/conjugations" in response.data
+def test_the_info_pages(client):
+    imprint = html(client.get("/imprint"))
+    assert "Wezel" in imprint and "Tübingen" in imprint
+    for path in ("/privacy", "/about"):
+        assert client.get(path).status_code == 200
 
 
 class TestFilesAtTheSiteRoot:
@@ -540,92 +234,19 @@ class TestFilesAtTheSiteRoot:
         response = client.get(path)
         assert response.status_code == status
         assert "Set-Cookie" not in response.headers
-        with client.session_transaction() as sess:
-            assert "_flashes" not in sess
-
-    def test_a_mistyped_language_still_says_so(self, client):
-        response = client.get("/klingon")
-        assert response.status_code == 302
-        with client.session_transaction() as sess:
-            assert sess["_flashes"][0][0] == "error"
+        assert flashes(client) == []
 
 
-class TestFlashStyles:
+def test_every_flash_category_has_a_toast_style():
     """A category with no rule renders as bare text over the page."""
-
-    @staticmethod
-    def _categories():
-        tree = ast.parse(Path("app.py").read_text(encoding="utf-8"))
-        return {
-            node.args[1].value if len(node.args) > 1 else "message"
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "flash"
-        }
-
-    def test_the_scan_finds_the_categories(self):
-        assert {"success", "error", "info"} <= self._categories()
-
-    @pytest.mark.parametrize("stylesheet", ["style.css", "style-classic.css"])
-    def test_every_category_has_a_toast_style(self, stylesheet):
+    tree = ast.parse(Path("app.py").read_text(encoding="utf-8"))
+    categories = {
+        node.args[1].value if len(node.args) > 1 else "message"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "flash"
+    }
+    assert {"success", "error", "info"} <= categories
+    for stylesheet in ("style.css", "style-classic.css"):
         css = Path("static/css", stylesheet).read_text(encoding="utf-8")
-        for category in self._categories():
-            assert f".toast-{category} {{" in css, category
-
-
-class TestImprintPage:
-    """Tests for imprint page."""
-
-    def test_imprint_loads(self, client):
-        """Test that imprint page loads."""
-        response = client.get("/imprint")
-        assert response.status_code == 200
-
-    def test_imprint_contains_contact_info(self, client):
-        """Test that imprint contains required contact information."""
-        response = client.get("/imprint")
-        data = response.data.decode("utf-8")
-
-        # Should contain name and location
-        assert "Stefan Wezel" in data or "wezel" in data.lower()
-        assert "Tübingen" in data or "tubingen" in data.lower()
-
-
-class TestSecretKeyConfiguration:
-    """Tests for secret key configuration."""
-
-    def test_secret_key_set(self, app):
-        """Test that secret key is set."""
-        assert app.secret_key is not None
-        assert len(app.secret_key) > 0
-
-    def test_uses_environment_variable(self, monkeypatch):
-        """Test that app uses FLASK_SECRET_KEY from environment."""
-        test_secret = "test-secret-from-env"
-        monkeypatch.setenv("FLASK_SECRET_KEY", test_secret)
-
-        # Need to reload app module to pick up new env var
-        # For this test, we'll just verify the logic exists
-        import os
-
-        assert os.environ.get("FLASK_SECRET_KEY") == test_secret
-
-
-class TestListeningAudioElement:
-    """The listening page must hand the browser exactly one way to start a clip.
-
-    The <audio> tag once carried `autoplay` while quiz_listen.js also called
-    play() after a deliberate lag. The two raced: the browser began the clip,
-    then the script rewound it to 0 — and since the recordings have only a few
-    tens of milliseconds of room tone before the number is spoken, the rewind
-    landed on the word and restarted it mid-syllable.
-    """
-
-    def test_audio_element_has_no_autoplay_attribute(self, client):
-        client.get("/es/numbers?mode=listening")
-        data = client.get("/es/listen").data.decode("utf-8")
-
-        assert "<audio" in data
-        audio_tag = data[data.index("<audio") : data.index(">", data.index("<audio"))]
-        assert "autoplay" not in audio_tag
-        # preload stays: buffering is what the script waits on before playing.
-        assert 'preload="auto"' in audio_tag
+        for category in categories:
+            assert re.search(rf"\.toast-{category} \{{", css), (stylesheet, category)

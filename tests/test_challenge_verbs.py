@@ -170,15 +170,15 @@ class TestToken:
         back = challenge.Challenge.decode(ch.encode(SECRET), SECRET)
         assert back.kind == challenge.KIND_NUMBERS and not back.is_verbs
 
-    @pytest.mark.parametrize(
-        "extra",
-        [
+    def test_a_signed_but_malformed_verb_token_is_rejected(self):
+        rejected = []
+        for extra in [
             {"vb": "ser", "t": [ES_PRESENT]},
             {"vb": [], "t": [ES_PRESENT]},
             {"vb": ["ser", "ser"], "t": [ES_PRESENT]},
             {"vb": ["ser", 3], "t": [ES_PRESENT]},
             {"vb": [" ser"], "t": [ES_PRESENT]},
-            {"vb": ["s‮er"], "t": [ES_PRESENT]},
+            {"vb": ["s\u202eer"], "t": [ES_PRESENT]},
             {"vb": ["x" * 41], "t": [ES_PRESENT]},
             {"vb": [f"v{i}" for i in range(QUESTIONS_PER_QUIZ + 1)], "t": [ES_PRESENT]},
             {"vb": ["ser"]},
@@ -187,19 +187,15 @@ class TestToken:
             {"vb": ["ser"], "t": [ES_PRESENT], "o": 2},
             {"vb": ["ser"], "t": [ES_PRESENT], "o": True},
             {"o": 1},
-        ],
-    )
-    def test_correctly_signed_but_malformed_is_rejected(self, extra):
-        payload = {"v": 1, "l": "es", "m": "a", "s": "abcdefgh", **extra}
-        token = URLSafeSerializer(SECRET, salt=challenge.TOKEN_SALT).dumps(payload)
-        assert challenge.Challenge.decode(token, SECRET) is None
-
-    @pytest.mark.parametrize("mode", ["e", "l"])
-    def test_a_verb_challenge_has_no_easy_or_listening_mode(self, mode):
-        payload = {"v": 1, "l": "es", "m": mode, "s": "abcdefgh"}
-        payload.update({"vb": ["ser"], "t": [ES_PRESENT]})
-        token = URLSafeSerializer(SECRET, salt=challenge.TOKEN_SALT).dumps(payload)
-        assert challenge.Challenge.decode(token, SECRET) is None
+            # A verb challenge has no easy or listening mode.
+            {"m": "e", "vb": ["ser"], "t": [ES_PRESENT]},
+            {"m": "l", "vb": ["ser"], "t": [ES_PRESENT]},
+        ]:
+            payload = {"v": 1, "l": "es", "m": "a", "s": "abcdefgh", **extra}
+            token = URLSafeSerializer(SECRET, salt=challenge.TOKEN_SALT).dumps(payload)
+            if challenge.Challenge.decode(token, SECRET) is not None:
+                rejected.append(extra)
+        assert rejected == []
 
     @pytest.mark.parametrize("lang", ["es", "it", "de", "en"])
     def test_the_longest_realistic_token_fits(self, lang):
@@ -233,30 +229,18 @@ class TestDraw:
             verbs, tenses, persons, self._everything, seed
         )
 
-    def test_same_seed_same_round(self):
+    def test_the_round_is_seeded_and_deals_the_verbs_out_in_turn(self):
         verbs = ("ser", "tener", "ir")
-        assert self._draw(verbs) == self._draw(verbs)
-        assert len(self._draw(verbs)) == QUESTIONS_PER_QUIZ
-
-    def test_another_seed_another_round(self):
-        verbs = ("ser", "tener", "ir")
-        assert self._draw(verbs, seed="abcdefgh") != self._draw(verbs, seed="hgfedcba")
-
-    def test_no_question_is_asked_twice(self):
-        picked = self._draw(("ser", "tener"))
-        assert len(set(picked)) == len(picked)
-
-    def test_every_verb_is_asked_before_any_repeats(self):
-        verbs = ("ser", "tener", "ir")
-        counts = [v for v, _, _ in self._draw(verbs)]
-        assert {verbs.count(v) for v in verbs} == {1}
+        picked = self._draw(verbs)
+        assert picked == self._draw(verbs) != self._draw(verbs, seed="hgfedcba")
+        assert len(picked) == QUESTIONS_PER_QUIZ == len(set(picked))
+        # Every verb before any verb twice.
+        counts = [picked_verb for picked_verb, _, _ in picked]
         assert max(map(counts.count, verbs)) - min(map(counts.count, verbs)) <= 1
+        ten = tuple(COMMON_ES[:10])
+        assert sorted(v for v, _, _ in self._draw(ten)) == sorted(ten)
 
-    def test_ten_verbs_are_each_asked_once(self):
-        verbs = tuple(COMMON_ES[:10])
-        assert sorted(v for v, _, _ in self._draw(verbs)) == sorted(verbs)
-
-    def test_cells_without_a_form_are_never_asked(self):
+    def test_only_cells_with_a_form_are_asked_even_if_that_is_fewer(self):
         def has_form(verb, tense, person):
             return not (tense == "b" or person == 0)
 
@@ -264,12 +248,10 @@ class TestDraw:
             ("ser", "tener", "ir", "ver", "dar"), ("a", "b"), (0, 1, 2), has_form, "x"
         )
         assert picked and all(t == "a" and p != 0 for _, t, p in picked)
-
-    def test_too_few_cells_give_a_short_round(self):
-        picked = challenge.draw_verb_questions(
+        short = challenge.draw_verb_questions(
             ("ser",), ("a",), (0, 1, 2), self._everything, "abcdefgh"
         )
-        assert len(picked) == 3
+        assert len(short) == 3
 
 
 class TestCreate:

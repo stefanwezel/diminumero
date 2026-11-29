@@ -52,25 +52,16 @@ def add_verb(user_sub, infinitive):
 
 
 class TestDetection:
-    def test_front_side_verb_detected(self, app):
+    def test_a_verb_on_either_side_is_found_in_its_language(self, app):
         with app.app_context():
-            card = Card(user_sub="x", front="comer", back="to eat")
-            assert _card_verb_match(card) == ("es", "comer")
-
-    def test_back_side_verb_detected(self, app):
-        with app.app_context():
-            card = Card(user_sub="x", front="to live", back="Vivir")
-            assert _card_verb_match(card) == ("es", "vivir")
-
-    def test_german_verb_detected_with_lang(self, app):
-        with app.app_context():
-            card = Card(user_sub="x", front="machen", back="to do")
-            assert _card_verb_match(card) == ("de", "machen")
-
-    def test_non_verb_card_not_detected(self, app):
-        with app.app_context():
-            card = Card(user_sub="x", front="hola", back="hello")
-            assert _card_verb_match(card) is None
+            for front, back, expected in [
+                ("comer", "to eat", ("es", "comer")),
+                ("to live", "Vivir", ("es", "vivir")),
+                ("machen", "to do", ("de", "machen")),
+                ("hola", "hello", None),
+            ]:
+                card = Card(user_sub="x", front=front, back=back)
+                assert _card_verb_match(card) == expected, (front, back)
 
     def test_importable_excludes_owned_and_dedupes(self, app):
         with app.app_context():
