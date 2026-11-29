@@ -3,7 +3,7 @@
 import pytest
 
 from app import app as flask_app
-from models import PollResponse, db
+from models import PollResponse
 
 
 @pytest.fixture

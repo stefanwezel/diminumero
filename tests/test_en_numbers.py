@@ -49,44 +49,47 @@ def client(app):
 class TestBritishForms:
     """The words themselves, including the cases the "and" rule gets wrong."""
 
-    @pytest.mark.parametrize(
-        "number, word",
-        [
-            (0, "zero"),
-            (12, "twelve"),
-            (13, "thirteen"),
-            (15, "fifteen"),
-            (18, "eighteen"),
-            (40, "forty"),
-            (80, "eighty"),
-            (90, "ninety"),
-            (21, "twenty-one"),
-            (99, "ninety-nine"),
-            (100, "one hundred"),
-            (101, "one hundred and one"),
-            (110, "one hundred and ten"),
-            (234, "two hundred and thirty-four"),
-            (1000, "one thousand"),
-            (1001, "one thousand and one"),
-            (1099, "one thousand and ninety-nine"),
-            (1100, "one thousand one hundred"),
-            (1234, "one thousand two hundred and thirty-four"),
-            (20015, "twenty thousand and fifteen"),
-            (101000, "one hundred and one thousand"),
-            (100001, "one hundred thousand and one"),
-            (1000000, "one million"),
-            (1000001, "one million and one"),
-            (1000100, "one million one hundred"),
-            (1005000, "one million five thousand"),
-            (
-                2345678,
-                "two million three hundred and forty-five thousand "
-                "six hundred and seventy-eight",
-            ),
-        ],
-    )
-    def test_form(self, number, word):
-        assert number_to_english(number) == word
+    FORMS = [
+        (0, "zero"),
+        (12, "twelve"),
+        (13, "thirteen"),
+        (15, "fifteen"),
+        (18, "eighteen"),
+        (40, "forty"),
+        (80, "eighty"),
+        (90, "ninety"),
+        (21, "twenty-one"),
+        (99, "ninety-nine"),
+        (100, "one hundred"),
+        (101, "one hundred and one"),
+        (110, "one hundred and ten"),
+        (234, "two hundred and thirty-four"),
+        (1000, "one thousand"),
+        (1001, "one thousand and one"),
+        (1099, "one thousand and ninety-nine"),
+        (1100, "one thousand one hundred"),
+        (1234, "one thousand two hundred and thirty-four"),
+        (20015, "twenty thousand and fifteen"),
+        (101000, "one hundred and one thousand"),
+        (100001, "one hundred thousand and one"),
+        (1000000, "one million"),
+        (1000001, "one million and one"),
+        (1000100, "one million one hundred"),
+        (1005000, "one million five thousand"),
+        (
+            2345678,
+            "two million three hundred and forty-five thousand "
+            "six hundred and seventy-eight",
+        ),
+    ]
+
+    def test_spot_checked_forms(self):
+        wrong = [
+            (n, w, number_to_english(n))
+            for n, w in self.FORMS
+            if number_to_english(n) != w
+        ]
+        assert wrong == []
 
     def test_committed_deck_matches_the_generator(self):
         """A hand edit to numbers.py would be lost on the next regeneration."""

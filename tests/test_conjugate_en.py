@@ -157,45 +157,54 @@ class TestPool:
             forms = en_conjugations.get_verb_forms(verb)
             assert all(all(cell) for cell in forms.values()), verb
 
-    @pytest.mark.parametrize(
-        "verb, tense, person, form",
-        [
-            ("be", "present-simple", 0, "am"),
-            ("be", "present-simple", 2, "is"),
-            ("be", "past-simple", 2, "was"),
-            ("be", "past-simple", 4, "were"),
-            ("be", "present-perfect", 2, "has been"),
-            ("have", "present-simple", 2, "has"),
-            ("have", "present-continuous", 0, "am having"),
-            ("do", "present-simple", 2, "does"),
-            ("go", "present-simple", 2, "goes"),
-            ("go", "past-simple", 0, "went"),
-            ("go", "present-perfect", 2, "has gone"),
-            ("go", "future-going-to", 4, "are going to go"),
-            ("work", "future-will", 2, "will work"),
-            ("work", "conditional", 3, "would work"),
-            ("work", "past-perfect", 1, "had worked"),
-            ("work", "past-continuous", 2, "was working"),
-            ("work", "present-perfect-continuous", 2, "has been working"),
-            ("study", "present-simple", 2, "studies"),
-            ("study", "past-simple", 0, "studied"),
-            ("stop", "past-simple", 0, "stopped"),
-            ("stop", "present-continuous", 0, "am stopping"),
-            ("die", "present-continuous", 0, "am dying"),
-            ("make", "present-continuous", 0, "am making"),
-            ("see", "present-continuous", 0, "am seeing"),
-            ("visit", "past-simple", 0, "visited"),
-            ("panic", "past-simple", 0, "panicked"),
-            # British forms
-            ("travel", "past-simple", 0, "travelled"),
-            ("cancel", "present-continuous", 0, "am cancelling"),
-            ("get", "present-perfect", 0, "have got"),
-            ("learn", "past-simple", 0, "learnt"),
-            ("fit", "past-simple", 0, "fitted"),
-        ],
-    )
-    def test_form(self, verb, tense, person, form):
-        assert en_conjugations.get_verb_forms(verb)[tense][person] == form
+    FORMS = [
+        ("be", "present-simple", 0, "am"),
+        ("be", "present-simple", 2, "is"),
+        ("be", "past-simple", 2, "was"),
+        ("be", "past-simple", 4, "were"),
+        ("be", "present-perfect", 2, "has been"),
+        ("have", "present-simple", 2, "has"),
+        ("have", "present-continuous", 0, "am having"),
+        ("do", "present-simple", 2, "does"),
+        ("go", "present-simple", 2, "goes"),
+        ("go", "past-simple", 0, "went"),
+        ("go", "present-perfect", 2, "has gone"),
+        ("go", "future-going-to", 4, "are going to go"),
+        ("work", "future-will", 2, "will work"),
+        ("work", "conditional", 3, "would work"),
+        ("work", "past-perfect", 1, "had worked"),
+        ("work", "past-continuous", 2, "was working"),
+        ("work", "present-perfect-continuous", 2, "has been working"),
+        ("study", "present-simple", 2, "studies"),
+        ("study", "past-simple", 0, "studied"),
+        ("stop", "past-simple", 0, "stopped"),
+        ("stop", "present-continuous", 0, "am stopping"),
+        ("die", "present-continuous", 0, "am dying"),
+        ("make", "present-continuous", 0, "am making"),
+        ("see", "present-continuous", 0, "am seeing"),
+        ("visit", "past-simple", 0, "visited"),
+        ("panic", "past-simple", 0, "panicked"),
+        # British forms
+        ("travel", "past-simple", 0, "travelled"),
+        ("cancel", "present-continuous", 0, "am cancelling"),
+        ("get", "present-perfect", 0, "have got"),
+        ("learn", "past-simple", 0, "learnt"),
+        ("fit", "past-simple", 0, "fitted"),
+    ]
+
+    def test_spot_checked_forms(self):
+        wrong = [
+            (
+                verb,
+                tense,
+                person,
+                form,
+                en_conjugations.get_verb_forms(verb)[tense][person],
+            )
+            for verb, tense, person, form in self.FORMS
+            if en_conjugations.get_verb_forms(verb)[tense][person] != form
+        ]
+        assert wrong == []
 
     def test_stative_verbs_have_no_continuous(self):
         know = en_conjugations.get_verb_forms("know")

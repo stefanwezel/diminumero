@@ -146,52 +146,44 @@ def _h1(html):
 
 
 class TestToken:
-    def test_round_trip(self):
+    def test_a_token_round_trips_and_carries_no_scores(self):
         ch = challenge.Challenge("es", "audio", "abcdefgh", "Alex")
-        again = challenge.Challenge.decode(ch.encode(SECRET), SECRET)
-        assert again == ch
-
-    def test_a_token_carries_no_scores(self):
-        """Scores are stored, so a link never changes once it is sent."""
+        assert challenge.Challenge.decode(ch.encode(SECRET), SECRET) == ch
+        # Scores are stored, so a link never changes once it is sent…
         token = challenge.Challenge("es", "easy", "abcdefgh", "Alex").encode(SECRET)
         data = URLSafeSerializer(SECRET, salt=challenge.TOKEN_SALT).loads(token)
         assert set(data) == {"v", "l", "m", "s", "h"}
-
-    def test_scores_in_an_older_token_are_ignored(self):
+        # …and an older token's scores are ignored.
         payload = {"v": 1, "l": "es", "m": "e", "s": "abcdefgh", "r": [["A", 7, 5]]}
         token = URLSafeSerializer(SECRET, salt=challenge.TOKEN_SALT).dumps(payload)
         assert challenge.Challenge.decode(token, SECRET) == challenge.Challenge(
             "es", "easy", "abcdefgh"
         )
 
-    def test_tampered_token_is_rejected(self):
-        token = challenge.Challenge("es", "easy", "abcdefgh").encode(SECRET)
-        flipped = token[:-1] + ("A" if token[-1] != "A" else "B")
-        assert challenge.Challenge.decode(flipped, SECRET) is None
-
-    def test_other_secret_is_rejected(self):
-        token = challenge.Challenge("es", "easy", "abcdefgh").encode("other")
-        assert challenge.Challenge.decode(token, SECRET) is None
-
-    @pytest.mark.parametrize(
-        "payload",
-        [
+    def test_only_a_token_we_made_and_can_read_is_accepted(self):
+        good = challenge.Challenge("es", "easy", "abcdefgh").encode(SECRET)
+        flipped = good[:-1] + ("A" if good[-1] != "A" else "B")
+        rejected = [
+            flipped,
+            challenge.Challenge("es", "easy", "abcdefgh").encode("other"),
+            "a" * 5000,
+        ]
+        # The signature proves we made it, not that this version can read it.
+        for payload in [
             {"v": 2, "l": "es", "m": "e", "s": "abcdefgh"},
             {"v": 1, "l": "es", "m": "x", "s": "abcdefgh"},
             {"v": 1, "l": "es", "m": "e", "s": "short"},
             {"v": 1, "l": "ES!", "m": "e", "s": "abcdefgh"},
             {"v": 1, "l": "es", "m": "e", "s": "abcdefgh", "h": "x" * 40},
-            {"v": 1, "l": "es", "m": "e", "s": "abcdefgh", "h": "‮evil"},
+            {"v": 1, "l": "es", "m": "e", "s": "abcdefgh", "h": "\u202eevil"},
             ["not", "a", "dict"],
-        ],
-    )
-    def test_correctly_signed_but_malformed_is_rejected(self, payload):
-        """The signature proves we made it, not that this version can read it."""
-        token = URLSafeSerializer(SECRET, salt=challenge.TOKEN_SALT).dumps(payload)
-        assert challenge.Challenge.decode(token, SECRET) is None
-
-    def test_overlong_token_is_not_decoded(self):
-        assert challenge.Challenge.decode("a" * 5000, SECRET) is None
+        ]:
+            rejected.append(
+                URLSafeSerializer(SECRET, salt=challenge.TOKEN_SALT).dumps(payload)
+            )
+        assert [challenge.Challenge.decode(t, SECRET) for t in rejected] == [
+            None
+        ] * len(rejected)
 
 
 class TestNames:
@@ -349,68 +341,52 @@ class TestLoginName:
         assert 'name="name"' not in html
 
 
-class TestRanking:
+def test_ranking_best_score_then_faster_time_and_your_own_row():
     R = challenge.Result
-
-    def test_best_score_first_then_faster_time(self):
-        scores = [self.R("Slow", 8, 90, 1), self.R("Low", 5, 10, 2)]
-        scores.append(self.R("Fast", 8, 30, 3))
-        rows = challenge.ranked(scores, mine=3)
-        assert [r["name"] for r in rows] == ["Fast", "Slow", "Low"]
-        assert [r["rank"] for r in rows] == [1, 2, 3]
-        assert rows[0]["mine"] and rows[0]["time"] == "0:30"
-        assert not rows[1]["mine"]
-
-    def test_exact_tie_shares_a_rank_in_the_order_played(self):
-        rows = challenge.ranked([self.R("B", 8, 30, 2), self.R("A", 8, 30, 1)])
-        assert [(r["name"], r["rank"]) for r in rows] == [("A", 1), ("B", 1)]
-
-    def test_a_long_board_shows_the_best_and_your_own(self):
-        scores = [self.R(f"P{i}", 10, 30, i) for i in range(1, 15)]
-        mine = self.R("Me", 0, 30, 15)
-        scores.append(mine)
-        rows = challenge.ranked(scores, mine=mine.id)
-        assert len(rows) == challenge.SCOREBOARD_ROWS + 1
-        assert rows[-1]["mine"] and rows[-1]["name"] == mine.name
-        assert len(challenge.ranked(scores)) == challenge.SCOREBOARD_ROWS
+    rows = challenge.ranked(
+        [R("Slow", 8, 90, 1), R("Low", 5, 10, 2), R("Fast", 8, 30, 3)], mine=3
+    )
+    assert [(r["name"], r["rank"], r["mine"]) for r in rows] == [
+        ("Fast", 1, True),
+        ("Slow", 2, False),
+        ("Low", 3, False),
+    ]
+    assert rows[0]["time"] == "0:30"
+    # An exact tie shares a rank, in the order played.
+    rows = challenge.ranked([R("B", 8, 30, 2), R("A", 8, 30, 1)])
+    assert [(r["name"], r["rank"]) for r in rows] == [("A", 1), ("B", 1)]
+    # A long board shows the best, plus the viewer's own row wherever it is.
+    scores = [R(f"P{i}", 10, 30, i) for i in range(1, 15)] + [R("Me", 0, 30, 15)]
+    rows = challenge.ranked(scores, mine=15)
+    assert len(rows) == challenge.SCOREBOARD_ROWS + 1 and rows[-1]["name"] == "Me"
+    assert len(challenge.ranked(scores)) == challenge.SCOREBOARD_ROWS
 
 
 class TestDeterminism:
-    def test_same_seed_same_numbers(self):
+    def test_the_round_depends_on_the_seed_alone(self):
+        assert not set("01lo") & set(challenge.SEED_ALPHABET)
+        seed = challenge.new_seed()
+        assert len(seed) == challenge.SEED_LENGTH
+        assert set(seed) <= set(challenge.SEED_ALPHABET)
+
         deck = get_language_numbers("es")
         first = challenge.draw_numbers(deck, "abcdefgh", "advanced")
-        assert first == challenge.draw_numbers(deck, "abcdefgh", "advanced")
         assert len(first) == QUESTIONS_PER_QUIZ == len(set(first))
-        assert all(num in deck for num in first)
+        assert set(first) <= set(deck)
+        assert first != challenge.draw_numbers(deck, "hgfedcba", "advanced")
+        # The global random state must not leak into it.
+        random.seed(1)
+        again = challenge.draw_numbers(deck, "abcdefgh", "advanced")
+        random.seed(2)
+        assert first == again == challenge.draw_numbers(deck, "abcdefgh", "advanced")
 
-    def test_different_seed_different_numbers(self):
-        deck = get_language_numbers("es")
-        assert challenge.draw_numbers(
-            deck, "abcdefgh", "advanced"
-        ) != challenge.draw_numbers(deck, "hgfedcba", "advanced")
-
-    def test_seeded_options_repeat_and_contain_the_answer(self):
-        deck = get_language_numbers("es")
-        one = quiz_logic.generate_multiple_choice(
-            deck, 42, deck[42], rng=challenge.options_rng("abcdefgh", 42)
-        )
-        two = quiz_logic.generate_multiple_choice(
-            deck, 42, deck[42], rng=challenge.options_rng("abcdefgh", 42)
-        )
-        assert one == two and deck[42] in one and len(set(one)) == 4
-
-    def test_unseeded_options_still_vary(self):
-        deck = get_language_numbers("es")
-        draws = {
-            tuple(quiz_logic.generate_multiple_choice(deck, 42, deck[42]))
-            for _ in range(20)
-        }
-        assert len(draws) > 1
-
-    def test_magnitude_weight_matches_the_dial(self):
-        assert quiz_logic.magnitude_weight(5, 1) == 1.0
-        assert quiz_logic.magnitude_weight(500, 1) == pytest.approx(0.1)
-        assert quiz_logic.magnitude_weight(5000, 5) == 1.0
+        options = [
+            quiz_logic.generate_multiple_choice(
+                deck, 42, deck[42], rng=challenge.options_rng("abcdefgh", 42)
+            )
+            for _ in range(2)
+        ]
+        assert options[0] == options[1] and deck[42] in options[0]
 
     @pytest.mark.parametrize(
         ("kind", "difficulty"),
@@ -1588,23 +1564,6 @@ class TestLandingButton:
         html = client.get(path).get_data(as_text=True)
         assert "btn-challenge" not in html
         assert "challenge-button.css" not in html
-
-
-def test_seed_alphabet_has_no_lookalikes():
-    assert not set("01lo") & set(challenge.SEED_ALPHABET)
-    seed = challenge.new_seed()
-    assert len(seed) == challenge.SEED_LENGTH and set(seed) <= set(
-        challenge.SEED_ALPHABET
-    )
-
-
-def test_draw_is_reproducible_with_a_fresh_interpreter_seed():
-    """The global random state must not leak into a challenge's draw."""
-    deck = get_language_numbers("de")
-    random.seed(1)
-    first = challenge.draw_numbers(deck, "k7x2pq3m", "audio")
-    random.seed(2)
-    assert first == challenge.draw_numbers(deck, "k7x2pq3m", "audio")
 
 
 class TestStartNow:

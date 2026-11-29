@@ -21,6 +21,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "playwright>=1.55",
     "pytest>=9.0.3",
     "pytest-flask>=1.3.0",
     "ruff>=0.12.0",
@@ -29,6 +30,9 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v"
+markers = [
+    "e2e: drives the app in a real browser (tests/e2e); deselect with -m 'not e2e'",
+]
 
 [tool.ruff]
 line-length = 88
