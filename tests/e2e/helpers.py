@@ -24,6 +24,19 @@ def eventually(read, expected, timeout=5.0):
         time.sleep(0.05)
 
 
+def hold_flash_messages(page):
+    """Stop the page's clock, for this page and every page after it.
+
+    quiz.js removes a flash message 3 s after its page loads, and a slow runner
+    can take longer than that to reach the assertion. Everything after this
+    must work without a timer: advanced mode's live check and auto-submit, for
+    one, never fire, so submit with Enter.
+    """
+    page.clock.install()
+    # A moment ahead of now: pausing in the past isn't allowed.
+    page.clock.pause_at(time.time() * 1000 + 1000)
+
+
 def prompt(page):
     """The number the drill is asking for."""
     return int(page.locator(".number-display").inner_text())

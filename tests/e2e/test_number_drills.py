@@ -13,7 +13,7 @@ from playwright.sync_api import expect
 
 from languages import get_language_numbers
 
-from .helpers import answer_easy, prompt
+from .helpers import answer_easy, hold_flash_messages, prompt
 
 ES = get_language_numbers("es")
 DE = get_language_numbers("de")
@@ -48,6 +48,7 @@ def test_a_wrong_easy_answer_says_what_was_right(page):
     page.goto("/es/numbers")
     page.locator("form:has(input[name=mode][value=easy]) button").click()
     answer = ES[prompt(page)]
+    hold_flash_messages(page)
     answer_easy(page, ES, right=False)
     expect(page.locator(".toast").first).to_contain_text(answer)
     expect(page.locator(".score-display")).to_contain_text("0 / 1")
@@ -258,6 +259,7 @@ def test_welsh_learners_choose_the_traditional_system(page):
 
     # Right in the other system is not marked plainly wrong: it says which.
     number = prompt(page)
+    hold_flash_messages(page)
     page.locator("#answerInput").fill(decimal[number])
     page.locator("#answerInput").press("Enter")
     expect(page.locator(".score-display")).to_contain_text("1 / 2")
