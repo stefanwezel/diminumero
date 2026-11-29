@@ -1,18 +1,19 @@
 // Friend challenges: the create form's dependent fields, its remembered
-// defaults and Start/Share summary, and the share box. Everything here is an
-// enhancement — the form posts and the link is readable and selectable
-// without it.
+// defaults and Start/Share summary, a finished drill's "Challenge a friend"
+// panel, and the share box. Everything here is an enhancement — the forms
+// post, the panel opens and the link is readable and selectable without it.
 (function () {
     'use strict';
+
+    // The settings last used for a challenge, kept in this browser's
+    // localStorage like the theme and the practice settings: they never leave
+    // the device on their own, and they outlive the session cookie, which
+    // (for anyone not logged in) is deleted with the browser.
+    var KEY = 'diminumero:challenge_defaults';
 
     // ---- Create form ----
     var form = document.getElementById('challenge-form');
     if (form) {
-        // The settings last used for a challenge, kept in this browser's
-        // localStorage like the theme and the practice settings: they never
-        // leave the device on their own, and they outlive the session cookie,
-        // which (for anyone not logged in) is deleted with the browser.
-        var KEY = 'diminumero:challenge_defaults';
         var note = document.getElementById('challenge-no-listening');
         var difficulty = document.getElementById('challenge-difficulty');
         var listening = form.querySelector('input[name="kind"][value="listening"]');
@@ -238,6 +239,50 @@
         sync();
         load();
         sync();
+    }
+
+    // ---- A finished drill's "Challenge a friend" ----
+    // A <details> under Try again on the results page, which opens and
+    // submits without this. Here: the name this browser remembers stands in
+    // for one guessed from the login, as on the create form, and the name
+    // sent is remembered for next time.
+    var drill = document.querySelector('[data-challenge-drill]');
+    if (drill) {
+        var drillForm = drill.querySelector('form');
+        var drillName = drill.querySelector('input[name="name"]');
+        var drillLogin = drillName ? drillName.getAttribute('data-login-name') : null;
+        var readDefaults = function () {
+            try {
+                var data = JSON.parse(localStorage.getItem(KEY) || 'null');
+                return data && typeof data === 'object' ? data : null;
+            } catch (e) { return null; }
+        };
+
+        var stored = readDefaults();
+        var storedName = stored && typeof stored.name === 'string' ? stored.name : null;
+        if (storedName && drillLogin && storedName === drillLogin) storedName = '';
+        var drillGuessed = drillName && drillName.hasAttribute('data-name-suggested');
+        if (drillName && storedName !== null && (!drillName.value || (drillGuessed && storedName))) {
+            drillName.value = storedName.slice(0, drillName.maxLength > 0 ? drillName.maxLength : 24);
+        }
+
+        // One challenge per press: a second tap while the first is on its
+        // way would make a second board. (The server opens the same one for
+        // a press that comes later, from Back.)
+        var sending = false;
+        window.addEventListener('pageshow', function () { sending = false; });
+        if (drillForm) {
+            drillForm.addEventListener('submit', function (e) {
+                if (sending) { e.preventDefault(); return; }
+                sending = true;
+                if (!drillName) return;
+                var data = readDefaults() || {};
+                var value = drillName.value.trim();
+                // The login's name is never kept here, as on the create form.
+                data.name = value !== drillLogin ? value : '';
+                try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (err) { /* blocked or full */ }
+            });
+        }
     }
 
     // ---- Share box ----

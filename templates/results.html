@@ -7,6 +7,9 @@
 {% block twitter_title %}{{ get_text('seo_title_results') }}{% endblock %}
 {% block twitter_description %}<meta name="twitter:description" content="{{ get_text('meta_desc_results') }}">{% endblock %}
 {% block meta_robots %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block extra_head %}{% if drill_challenge %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/challenge-button.css') }}">
+{% endif %}{% endblock %}
 
 {% block content %}
 {% if show_perfect_splash or show_splash %}
@@ -101,6 +104,10 @@
             </form>
             {% endif %}
 
+            {# Send this round to a friend: only after a drill that reached
+               its last answer. #}
+            {% if drill_challenge %}{% include "_challenge_drill_button.html" %}{% endif %}
+
             {% if has_learn_materials %}
             <a href="{{ url_for('learn', lang_code=lang_code) }}" class="btn btn-primary btn-large">
                 <img src="{{ url_for('static', filename='icons/icon-books.svg') }}" alt="" class="btn-icon" aria-hidden="true" loading="lazy"> {{ get_text('footer_learn') }}
@@ -141,4 +148,5 @@
 {% block extra_scripts %}
 <script src="{{ url_for('static', filename='js/quiz_listen.js') }}"></script>
 {% if notes %}<script src="{{ url_for('static', filename='js/number_notes.js') }}"></script>{% endif %}
+{% if drill_challenge and not drill_challenge.result_url %}<script src="{{ url_for('static', filename='js/challenge.js') }}"></script>{% endif %}
 {% endblock %}

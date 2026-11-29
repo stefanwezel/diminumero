@@ -11,7 +11,7 @@ from playwright.sync_api import expect
 
 from languages import get_language_numbers
 
-from .helpers import play_easy
+from .helpers import answer_easy, play_easy, prompt
 
 ES = get_language_numbers("es")
 FR = get_language_numbers("fr")
@@ -184,3 +184,79 @@ def test_exit_before_answering_scores_nothing(people):
     friend.get_by_role("button", name="Exit").click()
     expect(friend).to_have_url(link)
     expect(friend.locator(".challenge-scoreboard")).to_have_count(0)
+
+
+def _play_easy_noting_prompts(page, wrong=()):
+    """Answer a whole easy round in Spanish; return its numbers in order."""
+    numbers = []
+    while "/quiz/easy" in page.url:
+        numbers.append(prompt(page))
+        answer_easy(page, ES, right=len(numbers) - 1 not in wrong)
+    return numbers
+
+
+def test_a_finished_drill_is_sent_from_its_results_page(people):
+    alex, bea = people(), people()
+
+    # Alex plays an ordinary drill, nothing to do with challenges.
+    a = alex.page
+    a.goto("/es/numbers")
+    a.locator("form:has(input[name=mode][value=easy]) button").click()
+    expect(a).to_have_url(re.compile(r"/es/quiz/easy$"))
+    played = _play_easy_noting_prompts(a, wrong={2})
+    expect(a).to_have_url(re.compile(r"/es/results$"))
+
+    # Under Try again, as wide as it, a button that opens a small panel.
+    try_again = a.locator(".results-actions .btn-try-again")
+    button = a.locator(".results-actions summary.btn-challenge-drill")
+    panel = a.locator(".challenge-drill-panel")
+    expect(a.locator(".top-controls .btn-challenge")).to_have_count(0)
+    expect(button).to_be_visible()
+    above, below = try_again.bounding_box(), button.bounding_box()
+    assert below["y"] > above["y"] + above["height"] - 1
+    assert abs(below["width"] - above["width"]) < 2
+    assert abs(below["height"] - above["height"]) < 8
+    expect(panel).to_be_hidden()
+    button.click()
+    expect(panel).to_be_visible()
+    expect(panel).to_contain_text("with your 9/10 in")
+    button.click()
+    expect(panel).to_be_hidden()
+    button.click()
+
+    a.locator("#challenge-drill-name").fill("Alex")
+    a.get_by_role("button", name="Create challenge").click()
+    expect(a).to_have_url(re.compile(r"/challenge/[^/]+/result$"))
+    expect(a.locator(".challenge-title")).to_have_text("You scored 9/10")
+    expect(a.locator(".challenge-share .preset-share-title")).to_have_text(
+        "Share the challenge with a friend"
+    )
+    link = a.locator("#challenge-share-url").input_value()
+
+    # Bea gets the link: Alex's score to beat, and the very same numbers.
+    b = bea.page
+    b.goto(link)
+    expect(b.locator(".challenge-title")).to_contain_text("Alex scored 9/10")
+    assert board(b) == [("Alex", "9/10")]
+    b.locator("#challenge-name").fill("Bea")
+    b.get_by_role("button", name="Accept the challenge").click()
+    expect(b).to_have_url(re.compile(r"/es/quiz/easy$"))
+    assert _play_easy_noting_prompts(b) == played
+    expect(b.locator(".challenge-title")).to_have_text("You scored 10/10")
+
+    a.goto(link)
+    assert board(a) == [("Bea", "10/10"), ("Alex", "9/10")]
+
+    # The drill's results page now opens that challenge, not a second one,
+    # from a link in the same place and as wide as the button was.
+    a.goto("/es/results")
+    sent = a.locator(".results-actions a.btn-challenge-drill")
+    above, below = try_again.bounding_box(), sent.bounding_box()
+    assert below["y"] > above["y"] + above["height"] - 1
+    assert abs(below["width"] - above["width"]) < 2
+    assert abs(below["height"] - above["height"]) < 8
+    learn = a.locator(".results-actions a[href$='/learn']").bounding_box()
+    assert learn["y"] > below["y"] + below["height"] - 1
+    sent.click()
+    expect(a).to_have_url(re.compile(r"/challenge/[^/]+/result$"))
+    assert a.locator("#challenge-share-url").input_value() == link
