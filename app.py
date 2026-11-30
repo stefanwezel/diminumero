@@ -1363,10 +1363,6 @@ def number_modes(lang_code):
         lang_code=lang_code,
         get_text=get_text,
         has_learn_materials=has_learn_materials,
-        has_audio_mode=lang_code in get_languages_with_audio_mode()
-        and _system_has_audio(lang_code, number_system),
-        deck_min=min(numbers),
-        deck_max=max(numbers),
         magnitude_level=session.get("magnitude_level", 1),
         number_systems=_number_system_context(lang_code, number_system),
         number_system_range_notice=range_notice,
@@ -2000,20 +1996,17 @@ def start_quiz(lang_code):
     # Read magnitude level from form, validate (int 1-5, default 1)
     magnitude_level, _ = _parse_magnitude(request.form.get("magnitude_level"))
 
-    # The share-link builder on the config screen also feeds its range and
-    # numeral system into these forms, so pressing Start gives the teacher the
-    # same drill the link they just copied produces.
+    # The config screen's forms carry the numeral system.
     system = resolve_number_system(
         lang_code, request.form.get("system") or session.get("number_system")
     )
     try:
-        numbers = get_language_numbers(lang_code, system)
+        get_language_numbers(lang_code, system)
     except ValueError:
         flash(get_text("flash_language_load_error"), "error")
         return redirect(url_for("mode_selection", lang_code=lang_code))
-    num_range, _ = _parse_range(request.form.get("range"), numbers)
 
-    _seed_quiz_session(lang_code, mode, magnitude_level, num_range, system)
+    _seed_quiz_session(lang_code, mode, magnitude_level, system=system)
 
     # Redirect to appropriate quiz
     if mode == "easy":
@@ -2468,12 +2461,13 @@ def _listening_deck(lang_code):
 
 @app.route("/<lang_code>/listening")
 def listen_modes(lang_code):
-    """Listening config screen: the magnitude dial and the share-link builder.
+    """Listening config screen: the magnitude dial, Start, and Share a quiz.
 
     The counterpart of /<lang>/numbers. Before this, the menu tile dropped
     straight into a drill, so a listening round could be neither configured
-    nor shared. Same preset-link contract as the number config screen, minus
-    the mode picker — the mode here is listening.
+    nor shared. Sharing is a friend challenge now, as on the number screen;
+    links made by the share-link builder that was here before (?range=,
+    ?magnitude=) still start the drill they describe.
     """
     if not is_language_ready(lang_code):
         flash(get_text("flash_invalid_language"), "error")
@@ -2504,10 +2498,6 @@ def listen_modes(lang_code):
         lang_code=lang_code,
         get_text=get_text,
         has_learn_materials=lang_code in get_languages_with_learn_materials(),
-        # The bounds of what can actually be played, not of the whole deck:
-        # a range the MP3s don't cover is a range with nothing to hear.
-        deck_min=min(playable),
-        deck_max=max(playable),
         magnitude_level=session.get("magnitude_level", 1),
         show_magnitude=quiz_logic.spans_multiple_magnitudes(playable),
         reference_links=_reference_links(lang_code),
@@ -2564,8 +2554,7 @@ def listen_start(lang_code):
         flash(get_text("flash_language_load_error"), "error")
         return redirect(url_for("mode_selection", lang_code=lang_code))
 
-    # The overview's share builder feeds its range into this form too, so
-    # pressing Start gives the same drill as the link it just built.
+    # Try again after a quiz started from a shared link (?range=) keeps its range.
     num_range, _ = _parse_range(request.form.get("range"), playable)
 
     _seed_quiz_session(lang_code, "audio", magnitude_level, num_range, system=system)

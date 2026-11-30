@@ -7,6 +7,10 @@ the listening twin of /<lang>/numbers — same preset-link contract, minus the
 mode picker, because the mode here is listening.
 """
 
+import html
+import re
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 from app import app as flask_app
 from app import _available_audio_numbers
@@ -48,19 +52,19 @@ class TestOverviewPage:
         assert 'id="magnitude-slider"' in data
         assert "magnitude-hidden-input" in data
 
-    def test_has_the_share_builder_bounded_by_the_playable_deck(self, client):
-        """Bounds are what can be *heard*, not what the deck holds: a range
-        with no MP3s in it is a drill with nothing to play."""
+    def test_share_a_quiz_opens_a_listening_challenge(self, client):
+        """Folded by default, as on the number screen, and no link builder."""
         data = client.get("/es/listening").data.decode("utf-8")
-        assert 'id="preset-share"' in data
-        assert f'data-deck-min="{min(PLAYABLE_ES)}"' in data
-        assert f'data-deck-max="{max(PLAYABLE_ES)}"' in data
-        assert "js/preset_link.js" in data
-
-    def test_share_builder_has_no_mode_picker(self, client):
-        """This page shares listening drills; there is nothing to choose."""
-        data = client.get("/es/listening").data.decode("utf-8")
-        assert 'name="preset-mode"' not in data
+        fold = re.search(
+            r'<details class="preset-share preset-share-fold share-quiz"[^>]*>', data
+        )
+        assert fold and not re.search(r"\bopen\b", fold.group(0))
+        box = data.split('preset-share-fold share-quiz"')[1].split("</details>")[0]
+        href = html.unescape(re.search(r'<a href="([^"]+)"', box).group(1))
+        assert urlsplit(href).path == "/challenge"
+        assert parse_qs(urlsplit(href).query) == {"lang": ["es"], "kind": ["listening"]}
+        assert "preset_link.js" not in data
+        assert 'name="range"' not in data
 
     def test_is_indexable(self, client):
         data = client.get("/es/listening").data.decode("utf-8")
@@ -129,12 +133,7 @@ class TestStartForm:
             assert sess["learn_language"] == "es"
 
     def test_start_carries_the_range(self, client):
-        """The hidden input the share builder writes into is honoured, so
-        pressing Start gives the same drill as the link beside it."""
-        assert "preset-range-hidden-input" in client.get("/es/listening").data.decode(
-            "utf-8"
-        )
-
+        """Try again after a quiz from a shared link with ?range= posts it."""
         client.post("/es/listen/start", data={"magnitude_level": "1", "range": "1-20"})
         with client.session_transaction() as sess:
             assert sess["number_range"] == [1, 20]

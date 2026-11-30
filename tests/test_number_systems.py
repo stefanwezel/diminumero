@@ -376,8 +376,6 @@ class TestPartialRange:
     def test_range_notice_when_a_system_covers_less(self, client):
         body = client.get("/cy/numbers?system=traditional").get_data(as_text=True)
         assert "number-system-range" in body
-        # The range inputs clamp to what this system actually has.
-        assert 'max="100"' in body
 
     def test_no_range_notice_on_the_full_deck(self, client):
         body = client.get("/cy/numbers").get_data(as_text=True)

@@ -206,31 +206,32 @@ def test_listening_round_plays_each_clip_and_keeps_one_history_entry(page):
     expect(page).to_have_url(re.compile(r"/es/listening$"))
 
 
-def test_share_link_builder_makes_the_link_a_student_lands_in(people):
+def test_sharing_a_quiz_is_a_challenge_and_old_links_still_work(people):
     teacher = people()
     page = teacher.page
     page.goto("/es/numbers")
-    page.locator("input[name=preset-mode][value=hardcore]").check()
-    page.locator("#preset-range-min").fill("20")
-    page.locator("#preset-range-max").fill("5")  # swapped into order
-    page.locator("#magnitude-slider").fill("3")
-    link = page.locator("#preset-share-url")
-    expect(link).to_have_value(
-        re.compile(r"/es/numbers\?mode=hardcore&range=5-20&magnitude=3$")
-    )
-    url = link.input_value()
+    # Folded by default, like the worksheet box under it.
+    share = page.locator(".share-quiz")
+    worksheet = page.locator("a[href='/es/worksheet']")
+    expect(share.locator("a")).to_be_hidden()
+    expect(worksheet).to_be_hidden()
+    share.locator("summary").click()
+    expect(worksheet).to_be_hidden()
 
-    # A student with no cookies opens it and is in that drill straight away.
+    # Sharing a quiz is a friend challenge, set to this language and to numbers.
+    share.get_by_role("link", name="Challenge a friend").click()
+    expect(page).to_have_url(re.compile(r"/challenge\?(?=.*lang=es)(?=.*kind=numbers)"))
+    expect(page.locator("input[name=lang][value=es]")).to_be_checked()
+    expect(page.locator("input[name=kind][value=numbers]")).to_be_checked()
+
+    # A link the old share builder made, already pasted into a course page,
+    # still drops a student with no cookies straight into that quiz.
     student = people().page
-    student.goto(url)
+    student.goto("/es/numbers?mode=hardcore&range=5-20&magnitude=3")
     assert 5 <= prompt(student) <= 20
     expect(student.locator("#answerInput")).to_have_attribute(
         "data-correct-answer", ES[prompt(student)]
     )
-
-    # The page's own Start buttons use the same range.
-    page.locator("form:has(input[name=mode][value=easy]) button").click()
-    assert 5 <= prompt(page) <= 20
 
 
 def test_welsh_learners_choose_the_traditional_system(page):
@@ -244,14 +245,15 @@ def test_welsh_learners_choose_the_traditional_system(page):
     page.locator("a.menu-tile-stretch-link").click()
     expect(page.locator(".number-system-option.active")).to_contain_text("Ugeiniol")
 
-    # 11-19, where the two systems never agree.
-    page.locator("#preset-range-min").fill("11")
-    page.locator("#preset-range-max").fill("19")
-    expect(page.locator("#preset-share-url")).to_have_value(
-        re.compile(r"range=11-19.*system=traditional")
+    # Start asks in the system chosen there (hardcore shows what it expects).
+    page.locator("form:has(input[name=mode][value=hardcore]) button").click()
+    expect(page.locator("#answerInput")).to_have_attribute(
+        "data-correct-answer", traditional[prompt(page)]
     )
-    page.locator("form:has(input[name=mode][value=advanced]) button").click()
 
+    # A shared link can name the system too, with a range: 11-19, where the
+    # two systems never agree.
+    page.goto("/cy/numbers?mode=advanced&range=11-19&system=traditional")
     number = prompt(page)
     assert 11 <= number <= 19
     page.locator("#answerInput").press_sequentially(traditional[number])
