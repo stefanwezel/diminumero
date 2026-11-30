@@ -771,7 +771,13 @@ def _drill_number_system(lang_code):
     running = session.get("challenge")
     if running:
         return resolve_number_system(lang_code, running.get("system") or None)
-    return resolve_number_system(lang_code, session.get("number_system"))
+    # Fixed when the drill starts (_seed_quiz_session()): `?system=` on the
+    # config screen and the menu's pills change `number_system` without ending
+    # a drill, which must not switch the questions still to come, nor what a
+    # finished round is sent to a friend as (_finished_drill()).
+    return resolve_number_system(
+        lang_code, session.get("drill_system") or session.get("number_system")
+    )
 
 
 def _session_usage_weights(lang_code, system_key=None):
@@ -1192,6 +1198,9 @@ def _seed_quiz_session(
     session["number_system"] = resolve_number_system(
         lang_code, system if system is not None else saved_system
     )
+    # The system this drill asks in, for the whole drill. `number_system` is
+    # the person's choice and may change before the drill ends.
+    session["drill_system"] = session["number_system"]
     session["score"] = 0
     session["total_questions"] = 0
     session["asked_numbers"] = []
@@ -1231,6 +1240,20 @@ def _count_answer():
             _drill_number_system(session.get("learn_language")),
             session.get("quiz_source", quiz_stats.SOURCE_FORM),
         )
+
+
+def _count_revealed_question():
+    """Reveal the mounted question, counting it as a wrong answer, once.
+
+    A second Reveal (a double tap, or Back and Reveal again) finds it already
+    revealed and counts nothing, and a Reveal with no question mounted has
+    nothing to count: either would end the round a question early, and put
+    a number twice into the round a friend is sent (answered_numbers).
+    """
+    if "current_number" not in session or session.get("current_revealed"):
+        return
+    _count_answer()
+    session["current_revealed"] = True
 
 
 def _session_numbers(lang_code):
@@ -2129,8 +2152,7 @@ def quiz_advanced(lang_code):
         # Two-step reveal: mark the question as revealed and re-render the same
         # question so the modal can show the answer. Counts as a wrong attempt.
         if "reveal" in request.form:
-            _count_answer()
-            session["current_revealed"] = True
+            _count_revealed_question()
             return redirect(url_for("quiz_advanced", lang_code=lang_code))
 
         # Advance from a revealed question. The wrong attempt was already
@@ -2151,6 +2173,12 @@ def quiz_advanced(lang_code):
             session.pop("correct_answer", None)
             if session.get("total_questions", 0) >= QUESTIONS_PER_QUIZ:
                 return _results_redirect(lang_code)
+            return redirect(url_for("quiz_advanced", lang_code=lang_code))
+
+        # A revealed question has already counted as a wrong answer; only
+        # `next` moves on. An answer from a page left open before the reveal
+        # (Back) would count it a second time.
+        if session.get("current_revealed"):
             return redirect(url_for("quiz_advanced", lang_code=lang_code))
 
         # Process the submitted answer
@@ -2288,8 +2316,7 @@ def quiz_hardcore(lang_code):
         # Two-step reveal: mark the question as revealed and re-render the same
         # question so the modal can show the answer. Counts as a wrong attempt.
         if "reveal" in request.form:
-            _count_answer()
-            session["current_revealed"] = True
+            _count_revealed_question()
             return redirect(url_for("quiz_hardcore", lang_code=lang_code))
 
         # Advance from a revealed question. The wrong attempt was already
@@ -2310,6 +2337,12 @@ def quiz_hardcore(lang_code):
             session.pop("correct_answer", None)
             if session.get("total_questions", 0) >= QUESTIONS_PER_QUIZ:
                 return _results_redirect(lang_code)
+            return redirect(url_for("quiz_hardcore", lang_code=lang_code))
+
+        # A revealed question has already counted as a wrong answer; only
+        # `next` moves on. An answer from a page left open before the reveal
+        # (Back) would count it a second time.
+        if session.get("current_revealed"):
             return redirect(url_for("quiz_hardcore", lang_code=lang_code))
 
         # Process the submitted answer
@@ -2567,8 +2600,7 @@ def listen_quiz(lang_code):
 
     if request.method == "POST":
         if "reveal" in request.form:
-            _count_answer()
-            session["current_revealed"] = True
+            _count_revealed_question()
             return redirect(url_for("listen_quiz", lang_code=lang_code))
 
         if "next" in request.form:
@@ -2577,6 +2609,12 @@ def listen_quiz(lang_code):
             session.pop("correct_answer", None)
             if session.get("total_questions", 0) >= QUESTIONS_PER_QUIZ:
                 return _results_redirect(lang_code)
+            return redirect(url_for("listen_quiz", lang_code=lang_code))
+
+        # A revealed question has already counted as a wrong answer; only
+        # `next` moves on. An answer from a page left open before the reveal
+        # (Back) would count it a second time.
+        if session.get("current_revealed"):
             return redirect(url_for("listen_quiz", lang_code=lang_code))
 
         raw_answer = request.form.get("answer", "")
@@ -3077,6 +3115,7 @@ def _drop_numbers_challenge():
         "asked_numbers",
         "answered_numbers",
         "quiz_seconds",
+        "drill_system",
         "number_range",
         "quiz_start_time",
         "quiz_run",

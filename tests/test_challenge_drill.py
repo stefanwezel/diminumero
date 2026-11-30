@@ -393,6 +393,69 @@ class TestTheFriendsRound:
         assert options[0] == options[1]
 
 
+class TestARevealedQuestion:
+    """A revealed question is answered once, however the page sends it again."""
+
+    REVEAL_MODES = ["advanced", "hardcore", "audio"]
+
+    def _mount(self, client, mode):
+        _start(client, mode=mode)
+        path = QUIZ_PATHS[mode].format(lang="es")
+        assert client.get(path).status_code == 200
+        with client.session_transaction() as sess:
+            return path, sess["current_number"], sess["correct_answer"]
+
+    @pytest.mark.parametrize("mode", REVEAL_MODES)
+    def test_a_second_reveal_counts_nothing(self, client, mode):
+        path, number, _ = self._mount(client, mode)
+        # A double tap, or Back and Reveal again.
+        client.post(path, data={"reveal": "1"})
+        client.post(path, data={"reveal": "1"})
+        with client.session_transaction() as sess:
+            assert sess["total_questions"] == 1
+            assert sess["answered_numbers"] == [number]
+            assert sess["current_number"] == number
+
+    @pytest.mark.parametrize("mode", REVEAL_MODES)
+    def test_an_answer_from_before_the_reveal_counts_nothing(self, client, mode):
+        path, number, word = self._mount(client, mode)
+        client.post(path, data={"reveal": "1"})
+        # Back to the page before the reveal, and its answer form sent.
+        client.post(path, data={"answer": str(number) if mode == "audio" else word})
+        with client.session_transaction() as sess:
+            assert sess["total_questions"] == 1
+            assert sess["score"] == 0
+            assert sess["answered_numbers"] == [number]
+            assert sess["current_revealed"] is True
+
+    def test_a_reveal_with_no_question_counts_nothing(self, client):
+        _start(client)
+        client.post("/es/quiz/advanced", data={"reveal": "1"})
+        with client.session_transaction() as sess:
+            assert sess["total_questions"] == 0
+            assert sess["answered_numbers"] == []
+            assert not sess.get("current_revealed")
+
+    def test_a_round_of_double_reveals_sends_each_number_once(self, client, friend):
+        _start(client)
+        path = "/es/quiz/advanced"
+        answered = []
+        for _ in range(QUESTIONS_PER_QUIZ):
+            client.get(path)
+            with client.session_transaction() as sess:
+                number, word = sess["current_number"], sess["correct_answer"]
+            answered.append(number)
+            client.post(path, data={"reveal": "1"})
+            client.post(path, data={"reveal": "1"})
+            response = client.post(path, data={"next": "1", "answer": word})
+        assert response.location.endswith("/es/results")
+        url = _send(client, name="Alex")
+        assert list(_decode(url).numbers) == answered
+        friend.post(f"/challenge/{_token(url)}/start", data={"name": "Bea"})
+        asked, _ = _answer_all(friend)
+        assert [number for number, _ in asked] == answered
+
+
 class TestWelshTraditional:
     def test_a_traditional_round_is_sent_in_traditional(self, client, friend):
         assert client.get("/cy/numbers?system=traditional").status_code == 200
@@ -410,6 +473,37 @@ class TestWelshTraditional:
         # The friend's own choice of system is never touched.
         with friend.session_transaction() as sess:
             assert sess.get("number_system") == "decimal"
+
+    @pytest.mark.parametrize(
+        "switch", ["/cy/numbers?system=decimal", "/cy?system=decimal"]
+    )
+    def test_a_system_chosen_after_the_round_is_not_the_rounds(self, client, switch):
+        # The config screen and the menu's pills choose the next drill's system
+        # without ending this one, whose results page Back still reaches.
+        assert client.get("/cy/numbers?system=traditional").status_code == 200
+        answered = _drill(client, lang="cy")
+        assert client.get(switch).status_code == 200
+        with client.session_transaction() as sess:
+            assert sess["number_system"] == "decimal"
+        assert client.get("/cy/results").status_code == 200
+        url = _send(client, lang="cy", name="Alex")
+        ch = _decode(url)
+        assert ch.system == "traditional" and list(ch.numbers) == answered
+
+    def test_a_system_chosen_mid_round_waits_for_the_next(self, client):
+        assert client.get("/cy/numbers?system=traditional").status_code == 200
+        _start(client, lang="cy")
+        first, _ = _answer_all(client, stop_after=3)
+        assert client.get("/cy?system=decimal").status_code == 200
+        rest, response = _answer_all(client, stop_after=QUESTIONS_PER_QUIZ - 3)
+        assert response.location.endswith("/cy/results")
+        traditional = get_language_numbers("cy", "traditional")
+        assert all(word == traditional[number] for number, word in first + rest)
+        assert _decode(_send(client, lang="cy", name="Alex")).system == "traditional"
+        # The choice is kept for the drill after it.
+        _start(client, lang="cy")
+        with client.session_transaction() as sess:
+            assert sess["drill_system"] == "decimal"
 
     def test_a_decimal_round_carries_no_system(self, client):
         _drill(client, lang="cy")
