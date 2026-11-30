@@ -219,7 +219,7 @@ def test_sharing_a_quiz_is_a_challenge_and_old_links_still_work(people):
     expect(worksheet).to_be_hidden()
 
     # Sharing a quiz is a friend challenge, set to this language and to numbers.
-    share.get_by_role("link", name="Challenge a friend").click()
+    share.get_by_role("link", name="Challenge friends").click()
     expect(page).to_have_url(re.compile(r"/challenge\?(?=.*lang=es)(?=.*kind=numbers)"))
     expect(page.locator("input[name=lang][value=es]")).to_be_checked()
     expect(page.locator("input[name=kind][value=numbers]")).to_be_checked()

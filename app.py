@@ -2777,7 +2777,7 @@ def results(lang_code):
         # to show — and this is the one surface easy mode ever reaches, since
         # it has no reveal step.
         notes=_notes_for(lang_code, session.get("asked_numbers") or [], "revealed"),
-        # "Challenge a friend" under Try again: send this round to a friend.
+        # "Challenge friends" under Try again: send this round to a friend.
         drill_challenge=_drill_challenge_view(lang_code),
     )
 
@@ -3489,7 +3489,7 @@ def challenge_new():
     # A language named in the URL ("New challenge" on a French challenge's
     # page) beats the defaults the browser remembers; one taken from the
     # session doesn't. challenge.js reads the difference from the form. The
-    # same goes for a kind ("Challenge a friend" links ask for verbs). With
+    # same goes for a kind ("Challenge friends" links ask for verbs). With
     # none asked for, and nothing remembered in the browser, it's Surprise me.
     lang_explicit = request.args.get("lang") in languages
     selected = request.args.get("lang") or session.get("learn_language")
@@ -4054,7 +4054,7 @@ def _begin_verb_challenge(ch, token, raw_name, sender=False):
 
 # ----- A finished drill, sent as a challenge -----
 # A classic number drill that reached its last answer can be sent to a friend
-# from its results page ("Challenge a friend", under Try again): the friend
+# from its results page ("Challenge friends", under Try again): the friend
 # plays the same numbers, in the same order, and the drill's score is already
 # on the board as the one to beat. The token carries the numbers themselves
 # (challenge.Challenge.numbers), since a random drill has no seed to redraw
@@ -4128,7 +4128,7 @@ def _drill_shared_token():
 
 
 def _drill_challenge_view(lang_code):
-    """What the results page's "Challenge a friend" shows, or None for nothing.
+    """What the results page's "Challenge friends" shows, or None for nothing.
 
     After the round was sent: a link to its result page. Before: the panel's
     text and name field. Nothing for a round that can't be sent, or that a

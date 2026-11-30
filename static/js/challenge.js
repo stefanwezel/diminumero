@@ -1,5 +1,5 @@
 // Friend challenges: the create form's dependent fields, its remembered
-// defaults and Start/Share summary, a finished drill's "Challenge a friend"
+// defaults and Start/Share summary, a finished drill's "Challenge friends"
 // panel, and the share box. Everything here is an enhancement — the forms
 // post, the panel opens and the link is readable and selectable without it.
 (function () {
@@ -241,7 +241,7 @@
         sync();
     }
 
-    // ---- A finished drill's "Challenge a friend" ----
+    // ---- A finished drill's "Challenge friends" ----
     // A <details> under Try again on the results page, which opens and
     // submits without this. Here: the name this browser remembers stands in
     // for one guessed from the login, as on the create form, and the name

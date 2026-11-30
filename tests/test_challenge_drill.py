@@ -1,6 +1,6 @@
 """A classic drill sent as a friend challenge from its results page.
 
-Someone finishes an ordinary number drill and presses "Challenge a friend",
+Someone finishes an ordinary number drill and presses "Challenge friends",
 right under Try again on the results page: the friend gets the same numbers in
 the same order, and the drill's score is already on the board as the one to
 beat.
@@ -201,8 +201,8 @@ class TestSendingIt:
         html = client.get(url).get_data(as_text=True)
         assert "You scored 8/10" in html
         # Its maker is sending it out, and alone on the board.
-        assert "Share the challenge with a friend" in html
-        assert "Now send it to a friend and see who wins." in html
+        assert "Share the challenge with friends" in html
+        assert "Now send it to friends and see who wins." in html
         share = re.search(r'id="challenge-share-url"[^>]*value="([^"]+)"', html)
         assert share.group(1).endswith(_link(url))
 

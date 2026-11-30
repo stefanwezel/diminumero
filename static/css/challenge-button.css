@@ -1,4 +1,4 @@
-/* "Challenge a friend" in the fixed top-right bar, on the landing page and on
+/* "Challenge friends" in the fixed top-right bar, on the landing page and on
    each language's menu (templates/_challenge_button.html). It lives outside
    the page flow, so neither page's own layout changes. One set of colours for
    both themes: the site's accent pink reads on either. The pulsing dot's
@@ -67,7 +67,7 @@
     .btn-challenge-dot { animation: none; }
 }
 
-/* A finished drill's "Challenge a friend" (templates/_challenge_drill_button.html),
+/* A finished drill's "Challenge friends" (templates/_challenge_drill_button.html),
    on its results page right under Try again: the same size as that button
    (both themes give it the same metrics), in the challenge pink above. A
    <summary> opening a small panel in the page, which borrows .preset-share,
@@ -143,7 +143,7 @@
     padding: 10px 20px;
     font-size: 0.95rem;
 }
-/* "Challenge a friend" is longer than "Try again": on a phone it would wrap
+/* "Challenge friends" is longer than "Try again": on a phone it would wrap
    at Try again's size and stand twice as tall. A little smaller keeps it to
    one line in most languages and about the same height. */
 @media (max-width: 480px) {

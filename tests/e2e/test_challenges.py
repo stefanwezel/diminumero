@@ -33,7 +33,7 @@ def test_play_first_send_the_link_and_see_the_friend_on_the_board(people):
     # Alex starts from the landing page's button.
     a = alex.page
     a.goto("/")
-    a.get_by_role("link", name="Challenge a friend").click()
+    a.get_by_role("link", name="Challenge friends").click()
     expect(a).to_have_url(re.compile(r"/challenge$"))
     a.locator("input[name=lang][value=es]").check()
     a.locator("input[name=kind][value=numbers]").check()
@@ -46,9 +46,9 @@ def test_play_first_send_the_link_and_see_the_friend_on_the_board(people):
     assert play_easy(a, ES, wrong={3}) == 10
     expect(a).to_have_url(re.compile(r"/challenge/[^/]+/result$"))
     expect(a.locator(".challenge-title")).to_have_text("You scored 9/10")
-    expect(a.locator(".challenge-verdict")).to_contain_text("send it to a friend")
+    expect(a.locator(".challenge-verdict")).to_contain_text("send it to friends")
     expect(a.locator(".challenge-share .preset-share-title")).to_have_text(
-        "Share the challenge with a friend"
+        "Share the challenge with friends"
     )
     link = a.locator("#challenge-share-url").input_value()
     assert "/result" not in link and "/share" not in link
@@ -229,7 +229,7 @@ def test_a_finished_drill_is_sent_from_its_results_page(people):
     expect(a).to_have_url(re.compile(r"/challenge/[^/]+/result$"))
     expect(a.locator(".challenge-title")).to_have_text("You scored 9/10")
     expect(a.locator(".challenge-share .preset-share-title")).to_have_text(
-        "Share the challenge with a friend"
+        "Share the challenge with friends"
     )
     link = a.locator("#challenge-share-url").input_value()
 

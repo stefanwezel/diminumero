@@ -541,8 +541,8 @@ class TestSenderAndRecipient:
         assert "Your challenge has started" in quiz
         result_url, _ = _play(client)
         html = client.get(result_url).get_data(as_text=True)
-        assert "Share the challenge with a friend" in html
-        assert "Now send it to a friend and see who wins." in html
+        assert "Share the challenge with friends" in html
+        assert "Now send it to friends and see who wins." in html
         assert "with your score to beat" in html
         assert "Send your result back" not in html
 
@@ -557,7 +557,7 @@ class TestSenderAndRecipient:
         assert "Send your result back" in html
         assert "Now send it back and see who wins." in html
         assert "send it back, or on to someone new" in html
-        assert "Share the challenge with a friend" not in html
+        assert "Share the challenge with friends" not in html
         # The result page keeps reading that way on a reload.
         assert "Send your result back" in client.get(result_url).get_data(as_text=True)
 
@@ -577,7 +577,7 @@ class TestSenderAndRecipient:
         assert _h1(html) == "You scored 5/10"
         assert "Send your result back" in html
         assert "send it back, or on to someone new" in html
-        assert "Share the challenge with a friend" not in html
+        assert "Share the challenge with friends" not in html
         assert "with your score to beat" not in html
 
     def test_only_its_maker_can_start_as_the_sender(self, client, friend):
@@ -594,7 +594,7 @@ class TestSenderAndRecipient:
         )
         result_url, _ = _play(client)
         html = client.get(result_url).get_data(as_text=True)
-        assert "Share the challenge with a friend" in html
+        assert "Share the challenge with friends" in html
 
     def test_the_link_on_a_result_page_opens_the_invitation(self, client):
         """Opening the link your result page offers shows what a friend sees,
@@ -717,7 +717,7 @@ class TestFlow:
         assert _h1(html) == "You scored 7/10"
         # Alex made it, so there is nobody to send it "back" to: the link is
         # the challenge, with Alex's score on it.
-        assert "Share the challenge with a friend" in html
+        assert "Share the challenge with friends" in html
         assert "Send your result back" not in html
         assert "plays the same 10 questions, with your score to beat" in html
         assert "challenge-you" in html
