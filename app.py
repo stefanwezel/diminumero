@@ -2788,7 +2788,7 @@ def results(lang_code):
         # to show — and this is the one surface easy mode ever reaches, since
         # it has no reveal step.
         notes=_notes_for(lang_code, session.get("asked_numbers") or [], "revealed"),
-        # "Challenge a friend" in the top bar: send this round to a friend.
+        # "Challenge a friend" under Try again: send this round to a friend.
         drill_challenge=_drill_challenge_view(lang_code),
     )
 
@@ -3303,10 +3303,20 @@ def _challenge_player(me, seed, name):
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
-def _note_challenge_player(me):
-    """Give the session's challenge memory its random value, once."""
+def _note_challenge_player(me, run=None):
+    """Give the session's challenge memory its random value, once.
+
+    With `run` (a finished drill's usage-count token) it is derived from that
+    instead of drawn: two requests racing to send the same drill, before
+    either has put a value in the session, then agree on it, and so on the
+    sender's one row (results_challenge()).
+    """
     if not me.get("player"):
-        me["player"] = secrets.token_urlsafe(12)
+        me["player"] = (
+            challenge.derived_token(app.secret_key, f"drill-player:{run}")
+            if run
+            else secrets.token_urlsafe(12)
+        )
 
 
 def _record_challenge_score(seed, player, name, score, seconds):
@@ -4055,9 +4065,9 @@ def _begin_verb_challenge(ch, token, raw_name, sender=False):
 
 # ----- A finished drill, sent as a challenge -----
 # A classic number drill that reached its last answer can be sent to a friend
-# from its results page ("Challenge a friend" in the top bar): the friend plays
-# the same numbers, in the same order, and the drill's score is already on the
-# board as the one to beat. The token carries the numbers themselves
+# from its results page ("Challenge a friend", under Try again): the friend
+# plays the same numbers, in the same order, and the drill's score is already
+# on the board as the one to beat. The token carries the numbers themselves
 # (challenge.Challenge.numbers), since a random drill has no seed to redraw
 # them from; from there on it is an ordinary challenge.
 
@@ -4181,14 +4191,26 @@ def results_challenge(lang_code):
         name = challenge.clean_name(request.form.get("name"))
     else:
         name = _challenge_name_default()[0]
-    ch = _drill_as_challenge(lang_code, drill, challenge.new_seed(), host=name)
+    # Derived from the drill rather than drawn, as is the sender's player
+    # value: two presses that race each other (a double click without JS,
+    # before either response has set drill_shared) mint the same challenge
+    # and the same row on its board, not two boards. Back and press again is
+    # caught above, by drill_shared.
+    run = session.get("quiz_run")
+    seed = (
+        challenge.derived_seed(app.secret_key, f"drill:{run}")
+        if run
+        else challenge.new_seed()
+    )
+    ch = _drill_as_challenge(lang_code, drill, seed, host=name)
     if not _challenge_playable(ch):
         return redirect(url_for("results", lang_code=lang_code), code=303)
     me = challenge.remember_seed(session.get("challenge_me"), "created", ch.seed)
     _note_challenge_name(me, name)
+    _note_challenge_player(me, run)
     session["challenge_me"] = me
     token = ch.encode(app.secret_key)
-    session["drill_shared"] = {"run": session.get("quiz_run"), "token": token}
+    session["drill_shared"] = {"run": run, "token": token}
     return _store_challenge_result(
         ch, token, name, drill["score"], drill["seconds"], sender=True
     )

@@ -266,15 +266,23 @@
             drillName.value = storedName.slice(0, drillName.maxLength > 0 ? drillName.maxLength : 24);
         }
 
-        // One challenge per press: a second tap while the first is on its
-        // way would make a second board. (The server opens the same one for
-        // a press that comes later, from Back.)
+        // A second tap while the first is on its way is dropped: it would
+        // only ask again for the same challenge (the server makes one per
+        // drill). Only for a while, though: a request that is stopped or
+        // fails (a dropped connection on a phone) leaves this page open with
+        // no pageshow to come, and the button must still work.
         var sending = false;
-        window.addEventListener('pageshow', function () { sending = false; });
+        var sendingTimer = null;
+        window.addEventListener('pageshow', function () {
+            sending = false;
+            clearTimeout(sendingTimer);
+        });
         if (drillForm) {
             drillForm.addEventListener('submit', function (e) {
                 if (sending) { e.preventDefault(); return; }
                 sending = true;
+                clearTimeout(sendingTimer);
+                sendingTimer = setTimeout(function () { sending = false; }, 3000);
                 if (!drillName) return;
                 var data = readDefaults() || {};
                 var value = drillName.value.trim();

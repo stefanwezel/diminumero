@@ -260,3 +260,36 @@ def test_a_finished_drill_is_sent_from_its_results_page(people):
     sent.click()
     expect(a).to_have_url(re.compile(r"/challenge/[^/]+/result$"))
     assert a.locator("#challenge-share-url").input_value() == link
+
+
+def test_create_challenge_works_again_after_a_press_that_never_arrived(page):
+    page.goto("/es/numbers")
+    page.locator("form:has(input[name=mode][value=easy]) button").click()
+    expect(page).to_have_url(re.compile(r"/es/quiz/easy$"))
+    _play_easy_noting_prompts(page)
+    expect(page).to_have_url(re.compile(r"/es/results$"))
+    page.locator(".results-actions summary.btn-challenge-drill").click()
+    create = page.get_by_role("button", name="Create challenge")
+
+    # The first press is stopped on its way (the stop button, a dropped
+    # connection): the results page stays, and no pageshow is to come.
+    sent = []
+
+    def stop(route):
+        sent.append(route.request.url)
+        route.abort("aborted")
+
+    page.route("**/es/results/challenge", stop)
+    with page.expect_event("requestfailed"):
+        create.click()
+    expect(page).to_have_url(re.compile(r"/es/results$"))
+    # A second tap straight away is still taken for the first one's.
+    create.click()
+    page.wait_for_timeout(300)
+    assert len(sent) == 1
+
+    # A little later the button works again.
+    page.unroute("**/es/results/challenge")
+    page.wait_for_timeout(3000)
+    create.click()
+    expect(page).to_have_url(re.compile(r"/challenge/[^/]+/result$"))

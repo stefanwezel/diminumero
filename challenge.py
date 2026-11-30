@@ -47,7 +47,9 @@ language's list, so a renamed tense breaks a link loudly rather than quietly
 asking the second player something else.
 """
 
+import base64
 import hashlib
+import hmac
 import random
 import re
 import secrets
@@ -354,6 +356,28 @@ def clean_name(raw):
 
 def new_seed():
     return "".join(secrets.choice(SEED_ALPHABET) for _ in range(SEED_LENGTH))
+
+
+def _keyed_digest(secret, message):
+    if isinstance(secret, str):
+        secret = secret.encode()
+    return hmac.new(secret, message.encode(), hashlib.sha256).digest()
+
+
+def derived_seed(secret, message):
+    """A seed that is always the same for `message`, and unguessable without `secret`.
+
+    For a challenge that must come out the same however often it is minted:
+    a finished drill sent twice at once (app.results_challenge()).
+    """
+    digest = _keyed_digest(secret, f"seed:{message}")
+    return "".join(SEED_ALPHABET[b % len(SEED_ALPHABET)] for b in digest[:SEED_LENGTH])
+
+
+def derived_token(secret, message):
+    """Like secrets.token_urlsafe(12), but always the same for `message`."""
+    digest = _keyed_digest(secret, f"token:{message}")
+    return base64.urlsafe_b64encode(digest[:12]).decode()
 
 
 def _rng(purpose, seed):

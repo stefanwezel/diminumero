@@ -1,8 +1,9 @@
 """A classic drill sent as a friend challenge from its results page.
 
-Someone finishes an ordinary number drill and presses "Challenge a friend" in
-the results page's top bar: the friend gets the same numbers in the same
-order, and the drill's score is already on the board as the one to beat.
+Someone finishes an ordinary number drill and presses "Challenge a friend",
+right under Try again on the results page: the friend gets the same numbers in
+the same order, and the drill's score is already on the board as the one to
+beat.
 """
 
 import re
@@ -242,6 +243,22 @@ class TestSendingIt:
         assert link.group(1) == first.removeprefix("http://localhost")
         assert "the link to send, and the scoreboard" in actions
         assert "js/challenge.js" not in client.get("/es/results").get_data(as_text=True)
+
+    def test_two_presses_racing_make_one_challenge(self, client):
+        # A double click without JS sends both before either response has set
+        # the cookie: the second request carries the session as it was.
+        _drill(client)
+        with client.session_transaction() as sess:
+            before = dict(sess)
+            assert "player" not in (sess.get("challenge_me") or {})
+        first = _send(client, name="Alex")
+        with client.session_transaction() as sess:
+            sess.clear()
+            sess.update(before)
+        assert _send(client, name="Alex") == first
+        assert len(_scores(first)) == 1
+        with flask_app.app_context():
+            assert ChallengeResult.query.count() == 1
 
     def test_the_next_drill_is_a_round_of_its_own(self, client):
         _drill(client)
@@ -541,6 +558,17 @@ class TestToken:
         assert challenge.Challenge.decode(ch.encode(SECRET), SECRET) == ch
         listening = challenge.Challenge("es", "audio", "abcdefgh", numbers=self.NUMBERS)
         assert challenge.Challenge.decode(listening.encode(SECRET), SECRET) == listening
+
+    def test_a_derived_seed_is_a_seed_only_the_key_can_make(self):
+        seed = challenge.derived_seed(SECRET, "drill:abc")
+        ch = challenge.Challenge("es", "advanced", seed, numbers=self.NUMBERS)
+        assert challenge.Challenge.decode(ch.encode(SECRET), SECRET) == ch
+        assert seed == challenge.derived_seed(SECRET.encode(), "drill:abc")
+        assert seed != challenge.derived_seed("another key", "drill:abc")
+        assert seed != challenge.derived_seed(SECRET, "drill:abd")
+        token = challenge.derived_token(SECRET, "drill-player:abc")
+        assert token == challenge.derived_token(SECRET, "drill-player:abc")
+        assert len(token) == 16 and token != challenge.derived_token("x", "y")
 
     def test_a_narrow_range_may_repeat_a_number(self):
         numbers = (1, 2, 3, 1, 2, 3, 1, 2, 3, 1)
