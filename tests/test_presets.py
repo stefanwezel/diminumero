@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from app import app as flask_app
+from config import QUESTIONS_PER_QUIZ
 from languages import get_language_numbers
 
 NUMBERS_ES = get_language_numbers("es")
@@ -277,6 +278,34 @@ class TestShareAQuiz:
         assert re.search(r'name="lang" value="es"[^>]*\bchecked\b', form)
         assert re.search(r'name="kind" value="numbers"[^>]*\bchecked\b', form)
 
+    def test_on_traditional_welsh_it_shares_a_traditional_round(self, client):
+        """The screen's numeral system goes to the form, and from there onto the link."""
+        data = client.get("/cy/numbers?system=traditional").data.decode("utf-8")
+        href = share_quiz_href(data)
+        assert parse_qs(urlsplit(href).query) == {
+            "lang": ["cy"],
+            "kind": ["numbers"],
+            "system": ["traditional"],
+        }
+        form = client.get(href).data.decode("utf-8")
+        assert re.search(r'name="system_cy" value="traditional"[^>]*\bchecked\b', form)
+        response = client.post(
+            "/challenge",
+            data={
+                "lang": "cy",
+                "kind": "numbers",
+                "difficulty": "advanced",
+                "system_cy": "traditional",
+                "share": "1",
+            },
+        )
+        invitation = client.get(response.location.removesuffix("/share"))
+        assert "Numbers · Ugeiniol · Advanced" in invitation.data.decode("utf-8")
+        # Set to decimal, it asks for decimal: the screen decides, not what
+        # the form remembers from last time.
+        data = client.get("/cy/numbers?system=decimal").data.decode("utf-8")
+        assert parse_qs(urlsplit(share_quiz_href(data)).query)["system"] == ["decimal"]
+
     def test_there_is_no_link_builder_any_more(self, client):
         data = client.get("/es/numbers").data.decode("utf-8")
         assert "preset_link.js" not in data
@@ -300,3 +329,53 @@ class TestShareAQuiz:
         with client.session_transaction() as sess:
             assert "number_range" not in sess
             assert sess["mode"] == "easy"
+
+
+def _finish_round(client, lang="es"):
+    """Answer the running drill right to its end; return the results page."""
+    for _ in range(QUESTIONS_PER_QUIZ):
+        with client.session_transaction() as sess:
+            path = f"/{lang}/quiz/{sess['mode']}"
+        assert client.get(path).status_code == 200
+        with client.session_transaction() as sess:
+            word = sess["correct_answer"]
+        response = client.post(path, data={"answer": word})
+    assert response.location.endswith(f"/{lang}/results")
+    return client.get(response.location).data.decode("utf-8")
+
+
+def _try_again_fields(page, lang="es"):
+    """What the results page's Try again posts, and where."""
+    form = re.search(
+        rf'<form action="(/{lang}/start)" method="POST">(.*?)</form>', page, re.S
+    )
+    fields = dict(
+        re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', form[2])
+    )
+    return form[1], fields
+
+
+class TestTryAgain:
+    """Try again is the same drill again: its dial, and a shared link's range."""
+
+    def test_it_keeps_the_dial(self, client):
+        client.post("/es/start", data={"mode": "advanced", "magnitude_level": "4"})
+        action, fields = _try_again_fields(_finish_round(client))
+        assert fields == {"mode": "advanced", "magnitude_level": "4", "range": ""}
+        client.post(action, data=fields)
+        with client.session_transaction() as sess:
+            assert sess["magnitude_level"] == 4
+            assert "number_range" not in sess
+            assert sess["total_questions"] == 0
+
+    def test_it_keeps_a_shared_links_range(self, client):
+        client.get("/es/numbers?mode=hardcore&range=1-20&magnitude=3")
+        action, fields = _try_again_fields(_finish_round(client))
+        assert fields == {"mode": "hardcore", "magnitude_level": "3", "range": "1-20"}
+        client.post(action, data=fields)
+        with client.session_transaction() as sess:
+            assert sess["number_range"] == [1, 20]
+            assert sess["magnitude_level"] == 3
+        client.get("/es/quiz/hardcore")
+        with client.session_transaction() as sess:
+            assert 1 <= sess["current_number"] <= 20

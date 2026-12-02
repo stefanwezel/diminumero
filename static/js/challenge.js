@@ -34,6 +34,9 @@
         var verbsEmptyLink = document.getElementById('challenge-verbs-empty-link');
         var verbsFrom = document.getElementById('challenge-verbs-from');
         var tenses = document.getElementById('challenge-tenses');
+        // The numeral system, for a language with two (Welsh): one list per
+        // such language, by its data-system-lang.
+        var systemField = document.getElementById('challenge-system');
         var easyOnly = form.querySelectorAll('[data-numbers-only]');
 
         var checked = function (name) {
@@ -59,6 +62,9 @@
         var tenseLists = function () {
             return form.querySelectorAll('[data-tenses-lang]');
         };
+        var systemLists = function () {
+            return form.querySelectorAll('[data-system-lang]');
+        };
 
         var load = function () {
             var saved = null;
@@ -72,6 +78,14 @@
             if (!form.hasAttribute('data-kind-explicit')) choose('kind', saved.kind);
             if (!form.hasAttribute('data-difficulty-explicit')) choose('difficulty', saved.difficulty);
             var tensesAskedFor = form.getAttribute('data-tenses-explicit');
+            // Systems per language: {cy: "traditional"}. One in the URL wins
+            // for its language ("Share a quiz" on traditional Welsh).
+            var systemAskedFor = form.getAttribute('data-system-explicit');
+            var savedSystems = saved.systems && typeof saved.systems === 'object' ? saved.systems : {};
+            Array.prototype.forEach.call(systemLists(), function (list) {
+                var code = list.getAttribute('data-system-lang');
+                if (code !== systemAskedFor) choose('system_' + code, savedSystems[code]);
+            });
             // A name this browser remembers beats one guessed from the login
             // (the session that knew their chosen name may have ended); an
             // empty one doesn't, since it can't tell "none" from "never asked".
@@ -115,6 +129,12 @@
             var level = checked('difficulty');
             var savedTenses = {};
             var savedOptional = {};
+            var savedSystems = {};
+            Array.prototype.forEach.call(systemLists(), function (list) {
+                var code = list.getAttribute('data-system-lang');
+                var system = checked('system_' + code);
+                if (system) savedSystems[code] = system.value;
+            });
             Array.prototype.forEach.call(tenseLists(), function (list) {
                 var code = list.getAttribute('data-tenses-lang');
                 savedTenses[code] = Array.prototype.map.call(
@@ -131,7 +151,8 @@
                     difficulty: level ? level.value : null,
                     name: nameInput && nameInput.value.trim() !== loginName ? nameInput.value.trim() : '',
                     tenses: savedTenses,
-                    optional: savedOptional
+                    optional: savedOptional,
+                    systems: savedSystems
                 }));
             } catch (e) { /* storage blocked or full: nothing to remember */ }
         };
@@ -175,8 +196,24 @@
             Array.prototype.forEach.call(tenseLists(), function (list) {
                 list.hidden = !lang || list.getAttribute('data-tenses-lang') !== lang.value;
             });
+            // A system applies to a numbers round, which Surprise me may be.
+            var systemList = null;
+            Array.prototype.forEach.call(systemLists(), function (list) {
+                var mine = !!lang && list.getAttribute('data-system-lang') === lang.value;
+                list.hidden = !mine;
+                if (mine) systemList = list;
+            });
+            if (systemField) {
+                systemField.hidden = !systemList || !(round === 'numbers' || round === 'surprise');
+            }
             if (summary) {
                 var parts = [labelText(lang), labelText(kind)];
+                // Named only when it isn't the default, as on the challenge's page.
+                var system = systemList && checked('system_' + lang.value);
+                if (round === 'numbers' && system &&
+                        system.value !== systemList.getAttribute('data-system-default')) {
+                    parts.push(labelText(system));
+                }
                 if (round === 'numbers' || isVerbs) parts.push(labelText(checked('difficulty')));
                 summary.textContent = parts.filter(Boolean).join(' · ');
             }

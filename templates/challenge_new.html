@@ -43,7 +43,7 @@
         {% endmacro %}
 
         <div class="challenge-quickstart">
-            <p class="challenge-go-summary" id="challenge-go-summary">{{ languages[selected_lang].flag }} {{ languages[selected_lang].name }} · {{ get_text('challenge_type_' ~ selected_kind) }}{% if selected_kind in ('numbers', 'verbs') %} · {{ get_text('mode_' ~ selected_difficulty) }}{% endif %}</p>
+            <p class="challenge-go-summary" id="challenge-go-summary">{{ languages[selected_lang].flag }} {{ languages[selected_lang].name }} · {{ get_text('challenge_type_' ~ selected_kind) }}{% if selected_kind == 'numbers' and selected_system_label %} · {{ selected_system_label }}{% endif %}{% if selected_kind in ('numbers', 'verbs') %} · {{ get_text('mode_' ~ selected_difficulty) }}{% endif %}</p>
             {{ action_pair(primary=true) }}
         </div>
 
@@ -57,6 +57,7 @@
               {% if lang_explicit %}data-lang-explicit="1"{% endif %}
               {% if kind_explicit %}data-kind-explicit="1"{% endif %}
               {% if difficulty_explicit %}data-difficulty-explicit="1"{% endif %}
+              {% if system_explicit %}data-system-explicit="{{ system_explicit }}"{% endif %}
               {% if tenses_explicit %}data-tenses-explicit="{{ selected_lang }}"{% endif %}>
             <fieldset class="preset-share-field challenge-field">
                 <legend class="preset-share-label">{{ get_text('challenge_field_language') }}</legend>
@@ -127,6 +128,27 @@
                     {% endfor %}
                 </div>
             </fieldset>
+
+            {# The numeral system, for a language with two ready ones (Welsh):
+               traditional Welsh is another round than decimal Welsh. One list
+               per such language, named apart; the server reads only the chosen
+               language's, and ignores it for Listening. challenge.js shows the
+               selected language's for a round that can be numbers. #}
+            {% if system_settings %}
+            <fieldset class="preset-share-field challenge-field" id="challenge-system"{% if selected_lang not in system_settings or selected_kind not in ('numbers', 'surprise') %} hidden{% endif %}>
+                <legend class="preset-share-label">{{ get_text('number_system_label') }}</legend>
+                {% for code, settings in system_settings.items() %}
+                <div class="preset-share-modes" data-system-lang="{{ code }}" data-system-default="{{ settings.default }}"{% if code != selected_lang %} hidden{% endif %}>
+                    {% for option in settings.options %}
+                    <label class="preset-share-mode">
+                        <input type="radio" name="system_{{ code }}" value="{{ option.key }}"{% if option.checked %} checked{% endif %}>
+                        <span>{{ option.label }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+                {% endfor %}
+            </fieldset>
+            {% endif %}
 
             {# One checklist per verb language, each named apart (Spanish and
                Italian share tense keys). challenge.js shows the selected

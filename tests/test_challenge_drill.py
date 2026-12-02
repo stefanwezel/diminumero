@@ -244,6 +244,49 @@ class TestSendingIt:
         assert "the link to send, and the scoreboard" in actions
         assert "js/challenge.js" not in client.get("/es/results").get_data(as_text=True)
 
+    def test_its_result_outlives_a_verb_challenge_played_since(self, client):
+        """A verb challenge leaves the drill's results page there, button and all."""
+        _drill(client)
+        sent = _send(client, name="Alex")
+        verbs = ("ser", "estar", "tener", "hacer", "poder", "decir", "ir", "ver")
+        token = challenge.Challenge(
+            "es", "advanced", "abcdefgh", verbs=verbs, tenses=("indicativo/presente",)
+        ).encode(SECRET)
+        client.post(f"/challenge/{token}/start", data={"name": "Alex"})
+        for _ in range(QUESTIONS_PER_QUIZ):
+            client.get("/es/conjugate/practice")
+            with client.session_transaction() as sess:
+                answer = sess["conjugate_practice"]["current"]["correct_answer"]
+            client.post("/es/conjugate/practice", data={"answer": answer})
+        client.get("/es/conjugate/practice")
+        verb_result = client.get("/es/conjugate/practice/results").location
+        assert verb_result.endswith(f"/challenge/{token}/result")
+
+        # Back on the drill's results page, its button still opens its result.
+        actions = _actions(client.get("/es/results").get_data(as_text=True))
+        link = re.search(r'<a href="([^"]+)" class="btn-challenge-drill"', actions)
+        assert link.group(1) == sent.removeprefix("http://localhost")
+        html = client.get(link.group(1)).get_data(as_text=True)
+        assert "You scored 10/10" in html
+        assert "Share the challenge with friends" in html
+        # And the verb challenge's result is still its player's too.
+        assert client.get(verb_result).status_code == 200
+        with flask_app.app_context():
+            assert ChallengeResult.query.count() == 2
+
+    def test_a_drill_from_before_usage_tokens_has_nothing_to_send(self, client):
+        """Without its token, nothing would keep a drill to one challenge."""
+        _drill(client)
+        with client.session_transaction() as sess:
+            del sess["quiz_run"]
+        assert "data-challenge-drill" not in client.get("/es/results").get_data(
+            as_text=True
+        )
+        response = client.post("/es/results/challenge", data={"name": "Alex"})
+        assert response.location.endswith("/es/results")
+        with flask_app.app_context():
+            assert ChallengeResult.query.count() == 0
+
     def test_two_presses_racing_make_one_challenge(self, client):
         # A double click without JS sends both before either response has set
         # the cookie: the second request carries the session as it was.

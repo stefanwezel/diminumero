@@ -293,3 +293,41 @@ def test_create_challenge_works_again_after_a_press_that_never_arrived(page):
     page.wait_for_timeout(3000)
     create.click()
     expect(page).to_have_url(re.compile(r"/challenge/[^/]+/result$"))
+
+
+def test_share_a_quiz_on_traditional_welsh_makes_a_traditional_challenge(people):
+    """The config screen's system goes to the form, which names it, keeps it to
+    Welsh, and remembers it, but never over a system the screen asked for."""
+    teacher = people()
+    page = teacher.page
+    page.goto("/cy/numbers?system=traditional")
+    page.locator(".share-quiz summary").click()
+    page.locator(".share-quiz a").click()
+    expect(page).to_have_url(re.compile(r"/challenge\?.*system=traditional"))
+    summary = page.locator("#challenge-go-summary")
+    expect(page.locator("input[name=system_cy][value=traditional]")).to_be_checked()
+    expect(summary).to_contain_text("Ugeiniol")
+
+    # Spanish has one system: no choice, and the summary drops it.
+    page.locator("label.challenge-lang:has(input[value=es])").click()
+    expect(page.locator("#challenge-system")).to_be_hidden()
+    expect(summary).not_to_contain_text("Ugeiniol")
+    page.locator("label.challenge-lang:has(input[value=cy])").click()
+    expect(page.locator("#challenge-system")).to_be_visible()
+    expect(summary).to_contain_text("Ugeiniol")
+
+    page.locator("#challenge-share-first").click()
+    expect(page).to_have_url(re.compile(r"/challenge/[^/]+/share$"))
+    expect(page.locator(".container")).to_contain_text("Ugeiniol")
+
+    # The browser remembers it, over the system the session drills in…
+    fresh = teacher.new_page()
+    fresh.goto("/cy?system=decimal")
+    fresh.goto("/challenge")
+    expect(fresh.locator("input[name=system_cy][value=traditional]")).to_be_checked()
+    # …but Share a quiz on decimal Welsh asks for decimal, and gets it.
+    fresh.goto("/cy/numbers?system=decimal")
+    fresh.locator(".share-quiz summary").click()
+    fresh.locator(".share-quiz a").click()
+    expect(fresh.locator("input[name=system_cy][value=decimal]")).to_be_checked()
+    expect(fresh.locator("#challenge-go-summary")).not_to_contain_text("Ugeiniol")

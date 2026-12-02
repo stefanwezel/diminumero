@@ -96,8 +96,11 @@
                 </button>
             </form>
             {% else %}
+            {# The same drill again: its dial and, after a shared link, its range. #}
             <form action="{{ url_for('start_quiz', lang_code=lang_code) }}" method="POST">
                 <input type="hidden" name="mode" value="{{ session.get('mode', 'easy') }}">
+                <input type="hidden" name="magnitude_level" value="{{ session.get('magnitude_level', 1) }}">
+                <input type="hidden" name="range" value="{{ retry_range }}">
                 <button type="submit" class="btn-try-again">
                     <img src="{{ url_for('static', filename='icons/icon-tryagain.svg') }}" alt="" class="btn-icon" aria-hidden="true"> {{ get_text('results_try_again') }}
                 </button>

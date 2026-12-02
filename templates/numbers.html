@@ -136,7 +136,9 @@
 
         <!-- A quiz for someone else is a friend challenge: everyone gets the
              same numbers, and every score goes on one board. Folded by
-             default, like the worksheet box below: few people use either. -->
+             default, like the worksheet box below: few people use either.
+             In the numeral system this screen is set to: traditional Welsh is
+             another round than decimal. -->
         <details class="preset-share preset-share-fold share-quiz">
             <summary class="preset-share-summary">
                 <h2 class="preset-share-title">{{ get_text('share_quiz_title') }}</h2>
@@ -144,7 +146,7 @@
             </summary>
             <p class="preset-share-desc">{{ get_text('share_quiz_desc') }}</p>
             <div class="preset-share-row">
-                <a href="{{ url_for('challenge_new', lang=lang_code, kind='numbers') }}" class="btn btn-primary">
+                <a href="{{ url_for('challenge_new', lang=lang_code, kind='numbers', system=number_systems.active if number_systems and number_systems.has_choice else None) }}" class="btn btn-primary">
                     {{ get_text('challenge_nav_button') }}
                 </a>
             </div>
