@@ -6,8 +6,13 @@ that exact drill. These cover the happy path plus every way a pasted link
 can be wrong.
 """
 
+import html
+import re
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 from app import app as flask_app
+from config import QUESTIONS_PER_QUIZ
 from languages import get_language_numbers
 
 NUMBERS_ES = get_language_numbers("es")
@@ -253,32 +258,124 @@ class TestPresetSeo:
         assert "no-store" in response.headers["Cache-Control"]
 
 
-class TestShareLinkControl:
-    """The copy-link control on the config screen."""
+def share_quiz_href(data):
+    """Where the config screen's "Share a quiz" box sends you (unescaped)."""
+    box = data.split('preset-share-fold share-quiz"')[1].split("</details>")[0]
+    hrefs = re.findall(r'<a href="([^"]+)"', box)
+    assert len(hrefs) == 1
+    return html.unescape(hrefs[0])
 
-    def test_builder_is_rendered_with_deck_bounds(self, client):
-        """Bounds come from the deck, so they can't drift out of date here."""
+
+class TestShareAQuiz:
+    """Sharing a quiz from the config screen is a friend challenge."""
+
+    def test_it_opens_the_challenge_form_for_this_language(self, client):
         data = client.get("/es/numbers").data.decode("utf-8")
-        assert 'id="preset-share"' in data
-        assert f'data-deck-min="{min(NUMBERS_ES)}"' in data
-        assert f'data-deck-max="{max(NUMBERS_ES)}"' in data
-        assert "js/preset_link.js" in data
+        href = share_quiz_href(data)
+        assert urlsplit(href).path == "/challenge"
+        assert parse_qs(urlsplit(href).query) == {"lang": ["es"], "kind": ["numbers"]}
+        form = client.get(href).data.decode("utf-8")
+        assert re.search(r'name="lang" value="es"[^>]*\bchecked\b', form)
+        assert re.search(r'name="kind" value="numbers"[^>]*\bchecked\b', form)
 
-    def test_listening_option_only_for_audio_languages(self, client):
-        assert 'value="listening"' in client.get("/es/numbers").data.decode("utf-8")
-        assert 'value="listening"' not in client.get("/cy/numbers").data.decode("utf-8")
+    def test_on_traditional_welsh_it_shares_a_traditional_round(self, client):
+        """The screen's numeral system goes to the form, and from there onto the link."""
+        data = client.get("/cy/numbers?system=traditional").data.decode("utf-8")
+        href = share_quiz_href(data)
+        assert parse_qs(urlsplit(href).query) == {
+            "lang": ["cy"],
+            "kind": ["numbers"],
+            "system": ["traditional"],
+        }
+        form = client.get(href).data.decode("utf-8")
+        assert re.search(r'name="system_cy" value="traditional"[^>]*\bchecked\b', form)
+        response = client.post(
+            "/challenge",
+            data={
+                "lang": "cy",
+                "kind": "numbers",
+                "difficulty": "advanced",
+                "system_cy": "traditional",
+                "share": "1",
+            },
+        )
+        invitation = client.get(response.location.removesuffix("/share"))
+        assert "Numbers · Ugeiniol · Advanced" in invitation.data.decode("utf-8")
+        # Set to decimal, it asks for decimal: the screen decides, not what
+        # the form remembers from last time.
+        data = client.get("/cy/numbers?system=decimal").data.decode("utf-8")
+        assert parse_qs(urlsplit(share_quiz_href(data)).query)["system"] == ["decimal"]
 
-    def test_start_form_carries_the_range(self, client):
-        """The hidden input the builder writes into is present and honoured."""
+    def test_there_is_no_link_builder_any_more(self, client):
         data = client.get("/es/numbers").data.decode("utf-8")
-        assert "preset-range-hidden-input" in data
+        assert "preset_link.js" not in data
+        assert 'id="preset-share-url"' not in data
+        # So the Start forms carry no range either.
+        assert 'name="range"' not in data
 
-        client.post("/es/start", data={"mode": "easy", "range": "1-100"})
-        with client.session_transaction() as sess:
-            assert sess["number_range"] == [1, 100]
+    def test_it_and_the_worksheet_box_are_folded_by_default(self, client):
+        """Few people use either, so each is a closed <details>: one bar each."""
+        data = client.get("/es/numbers").data.decode("utf-8")
+        folds = re.findall(
+            r'<details class="preset-share preset-share-fold[^"]*"[^>]*>', data
+        )
+        assert len(folds) == 2
+        assert "share-quiz" in folds[0]
+        assert not any(re.search(r"\bopen\b", tag) for tag in folds)
+        assert 'href="/es/worksheet"' in data
 
     def test_start_form_ignores_a_bad_range(self, client):
         client.post("/es/start", data={"mode": "easy", "range": "nonsense"})
         with client.session_transaction() as sess:
             assert "number_range" not in sess
             assert sess["mode"] == "easy"
+
+
+def _finish_round(client, lang="es"):
+    """Answer the running drill right to its end; return the results page."""
+    for _ in range(QUESTIONS_PER_QUIZ):
+        with client.session_transaction() as sess:
+            path = f"/{lang}/quiz/{sess['mode']}"
+        assert client.get(path).status_code == 200
+        with client.session_transaction() as sess:
+            word = sess["correct_answer"]
+        response = client.post(path, data={"answer": word})
+    assert response.location.endswith(f"/{lang}/results")
+    return client.get(response.location).data.decode("utf-8")
+
+
+def _try_again_fields(page, lang="es"):
+    """What the results page's Try again posts, and where."""
+    form = re.search(
+        rf'<form action="(/{lang}/start)" method="POST">(.*?)</form>', page, re.S
+    )
+    fields = dict(
+        re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', form[2])
+    )
+    return form[1], fields
+
+
+class TestTryAgain:
+    """Try again is the same drill again: its dial, and a shared link's range."""
+
+    def test_it_keeps_the_dial(self, client):
+        client.post("/es/start", data={"mode": "advanced", "magnitude_level": "4"})
+        action, fields = _try_again_fields(_finish_round(client))
+        assert fields == {"mode": "advanced", "magnitude_level": "4", "range": ""}
+        client.post(action, data=fields)
+        with client.session_transaction() as sess:
+            assert sess["magnitude_level"] == 4
+            assert "number_range" not in sess
+            assert sess["total_questions"] == 0
+
+    def test_it_keeps_a_shared_links_range(self, client):
+        client.get("/es/numbers?mode=hardcore&range=1-20&magnitude=3")
+        action, fields = _try_again_fields(_finish_round(client))
+        assert fields == {"mode": "hardcore", "magnitude_level": "3", "range": "1-20"}
+        client.post(action, data=fields)
+        with client.session_transaction() as sess:
+            assert sess["number_range"] == [1, 20]
+            assert sess["magnitude_level"] == 3
+        client.get("/es/quiz/hardcore")
+        with client.session_transaction() as sess:
+            assert 1 <= sess["current_number"] <= 20

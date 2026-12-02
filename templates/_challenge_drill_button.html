@@ -1,0 +1,36 @@
+{# "Challenge friends" on a finished drill's results page, right under Try
+   again and the same size, in the challenge pink of the landing page's
+   button. It sends this round, not a new one, so it opens a small panel
+   saying so, with the name the score goes on the board under: no name goes
+   on a link without being shown in a field first. A <details>, so it opens
+   and submits without JS; challenge.js adds the name this browser remembers.
+   Once the round has been sent, it is a plain link to its result page, so
+   pressing it again never makes a second challenge. Styles:
+   css/challenge-button.css. #}
+{% set challenge_icon %}<img src="{{ url_for('static', filename='icons/icon-challenge.svg') }}" alt="" class="btn-icon" aria-hidden="true" width="64" height="64">{% endset %}
+{% if drill_challenge.result_url %}
+<a href="{{ drill_challenge.result_url }}" class="btn-challenge-drill"
+   title="{{ get_text('challenge_drill_shared_tooltip') }}">
+    {{ challenge_icon }} {{ get_text('challenge_nav_button') }}
+</a>
+{% else %}
+<details class="challenge-drill" data-challenge-drill>
+    <summary class="btn-challenge-drill" title="{{ get_text('challenge_drill_tooltip') }}">
+        {{ challenge_icon }} {{ get_text('challenge_nav_button') }}
+    </summary>
+    <div class="preset-share challenge-drill-panel">
+        <form method="POST" action="{{ url_for('results_challenge', lang_code=lang_code) }}" class="challenge-drill-form">
+            <p class="challenge-drill-text">{{ drill_challenge.text }}</p>
+            <label class="challenge-drill-label" for="challenge-drill-name">{{ get_text('challenge_field_name') }}</label>
+            <input type="text" id="challenge-drill-name" name="name" value="{{ drill_challenge.name }}"
+                   maxlength="{{ drill_challenge.name_max }}" autocomplete="off"
+                   placeholder="{{ get_text('challenge_name_placeholder') }}"
+                   class="preset-share-range-input challenge-drill-name"
+                   {% if drill_challenge.name_suggested %}data-name-suggested{% endif %}
+                   {% if drill_challenge.login_name %}data-login-name="{{ drill_challenge.login_name }}"{% endif %}>
+            {% if drill_challenge.name %}<input type="hidden" name="name_offered" value="1">{% endif %}
+            <button type="submit" class="btn btn-primary challenge-drill-submit">{{ get_text('challenge_drill_create') }}</button>
+        </form>
+    </div>
+</details>
+{% endif %}

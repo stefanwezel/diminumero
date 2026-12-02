@@ -115,6 +115,8 @@ def test_the_thousand_page_looks_numbers_up_and_prints_everything(page):
 
 def test_a_teacher_prints_a_worksheet_and_can_reprint_it(page):
     page.goto("/fr/numbers")
+    # Folded on the practice screen, like the share builder above it.
+    page.locator(".preset-share-fold summary", has_text="Printable worksheet").click()
     page.locator("a[href='/fr/worksheet']").click()
     form = page.locator("form.preset-share")
     form.locator("input[name=direction][value=words_to_digits]").check()

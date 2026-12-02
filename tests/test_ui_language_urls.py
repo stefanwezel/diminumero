@@ -284,12 +284,6 @@ class TestLinksKeepTheLanguage:
         assert 'href="/es/numbers?mode=advanced&amp;range=1-100"' in html
         assert "mode=advanced&amp;range=1-100&amp;hl" not in html
 
-    @pytest.mark.parametrize("path", ["/es/numbers", "/es/listening"])
-    def test_not_in_the_share_link_builder(self, path):
-        """The script appends "?magnitude=1" to this, so it can't have a query."""
-        html = cold_html(f"{path}?hl=uk")
-        assert f'data-base-url="http://localhost{path}"' in html
-
     def test_not_for_static_files(self):
         html = cold_html("/es?hl=de")
         assert not re.search(r'/static/[^"]*hl=', html)

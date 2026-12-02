@@ -24,6 +24,18 @@ Regenerating a deck between two people's runs would change the draw, and
 rotating FLASK_SECRET_KEY would invalidate every link already sent. Both are
 rare, and both are accepted.
 
+A round someone has just played (a finished number drill, on its results
+page) can be sent as a challenge too. Then there is no seed to draw from: the
+drill was drawn at random, at its player's own dial and range, so the token
+carries the numbers themselves, in the order they were asked, and the numeral
+system when it isn't the language's default. In Easy, Advanced and Hardcore
+the numbers are the prompts, so the token gives nothing away. In Listening
+they are the answers, and a player who decodes the link can read them before
+starting, which is a little more than the seed and this file allow; the
+clip's URL already names its number during the round, and for a game between
+friends it is accepted the same way. The seed is still minted: it keys the
+scoreboard and seeds Easy mode's options.
+
 A verb challenge is the same idea with the creator's own verbs: the token
 carries up to ten of the infinitives on their list and the tenses to ask, and
 the ten (verb, tense, person) questions are drawn from those with the seed.
@@ -35,7 +47,9 @@ language's list, so a renamed tense breaks a link loudly rather than quietly
 asking the second player something else.
 """
 
+import base64
 import hashlib
+import hmac
 import random
 import re
 import secrets
@@ -79,6 +93,15 @@ VERB_MAX_LENGTH = 40
 # today has ten. Generous, but a bound, so a token can't be stuffed.
 MAX_TENSES = 16
 TENSE_MAX_LENGTH = 64
+
+# A round sent after it was played carries its numbers ("n"): exactly
+# QUESTIONS_PER_QUIZ of them, since anything fewer would leave the rest of the
+# round to chance, different for every player. A number may repeat (a drill on
+# a narrow range runs out of new ones). The bound is only a shape check; which
+# numbers a deck has is the app's question.
+NUMBER_MAX = 10**9 - 1
+# A numeral system's key ("traditional"), when the round wasn't in the default.
+_SYSTEM_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 
 # The magnitude dial a challenge is drawn at. Fixed per mode rather than taken
 # from the player's session, because both players must get the same numbers.
@@ -128,6 +151,12 @@ class Challenge:
     verbs: tuple = ()
     tenses: tuple = ()
     optional_person: bool = False
+    # A round that was played before it was sent: its numbers, in the order
+    # they were asked, instead of a draw from the seed. And the numeral system
+    # it was played in, when not the language's default (never for Listening,
+    # whose recordings are per number, nor for verbs). Empty otherwise.
+    numbers: tuple = ()
+    system: str = ""
 
     @property
     def kind(self):
@@ -153,6 +182,10 @@ class Challenge:
             payload["t"] = list(self.tenses)
             if self.optional_person:
                 payload["o"] = 1
+        if self.numbers:
+            payload["n"] = list(self.numbers)
+        if self.system:
+            payload["sy"] = self.system
         return _serializer(secret).dumps(payload)
 
     @classmethod
@@ -191,6 +224,21 @@ class Challenge:
                 return None
             optional_person = bool(flag)
 
+        numbers, system = (), ""
+        if "n" in data or "sy" in data:
+            if verbs:
+                return None
+            if "n" in data:
+                numbers = _number_list(data["n"])
+                if numbers is None:
+                    return None
+            if "sy" in data:
+                system = data["sy"]
+                if mode == "audio" or not (
+                    isinstance(system, str) and _SYSTEM_RE.match(system)
+                ):
+                    return None
+
         return cls(
             lang,
             mode,
@@ -199,6 +247,8 @@ class Challenge:
             verbs=verbs,
             tenses=tenses,
             optional_person=optional_person,
+            numbers=numbers,
+            system=system,
         )
 
 
@@ -251,6 +301,18 @@ def _is_clean_name(value):
     return isinstance(value, str) and clean_name(value) == value
 
 
+def _number_list(value):
+    """`value` as a played round's numbers, or None if it isn't one.
+
+    Exactly QUESTIONS_PER_QUIZ whole numbers in range, repeats allowed.
+    """
+    if not isinstance(value, list) or len(value) != QUESTIONS_PER_QUIZ:
+        return None
+    if not all(_is_int_in(n, 0, NUMBER_MAX) for n in value):
+        return None
+    return tuple(value)
+
+
 def _string_list(value, max_items, max_length):
     """`value` as a tuple of distinct, non-empty, printable strings, or None.
 
@@ -296,9 +358,38 @@ def new_seed():
     return "".join(secrets.choice(SEED_ALPHABET) for _ in range(SEED_LENGTH))
 
 
+def _keyed_digest(secret, message):
+    if isinstance(secret, str):
+        secret = secret.encode()
+    return hmac.new(secret, message.encode(), hashlib.sha256).digest()
+
+
+def derived_seed(secret, message):
+    """A seed that is always the same for `message`, and unguessable without `secret`.
+
+    For a challenge that must come out the same however often it is minted:
+    a finished drill sent twice at once (app.results_challenge()).
+    """
+    digest = _keyed_digest(secret, f"seed:{message}")
+    return "".join(SEED_ALPHABET[b % len(SEED_ALPHABET)] for b in digest[:SEED_LENGTH])
+
+
+def derived_token(secret, message):
+    """Like secrets.token_urlsafe(12), but always the same for `message`."""
+    digest = _keyed_digest(secret, f"token:{message}")
+    return base64.urlsafe_b64encode(digest[:12]).decode()
+
+
 def _rng(purpose, seed):
     digest = hashlib.sha256(f"challenge:{purpose}:{seed}".encode()).digest()
     return random.Random(int.from_bytes(digest, "big"))
+
+
+def planned_numbers(ch, deck):
+    """A numbers challenge's round: the numbers it carries, or its seed's draw."""
+    if ch.numbers:
+        return list(ch.numbers)
+    return draw_numbers(deck, ch.seed, ch.mode)
 
 
 def draw_numbers(deck, seed, mode, count=QUESTIONS_PER_QUIZ):

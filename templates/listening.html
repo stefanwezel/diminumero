@@ -34,7 +34,6 @@
                    "user activated", which is what lets the first clip play. #}
                 <form action="{{ url_for('listen_start', lang_code=lang_code) }}" method="POST" data-listen-pjax>
                     <input type="hidden" name="magnitude_level" value="{{ magnitude_level }}" class="magnitude-hidden-input">
-                    <input type="hidden" name="range" value="" class="preset-range-hidden-input">
                     <button type="submit" class="btn btn-primary">
                         {{ get_text('home_audio_mode_cta') }}
                     </button>
@@ -77,45 +76,20 @@
         </script>
         {% endif %}
 
-        <!-- Shareable preset link. Same contract as the number config screen,
-             without the mode picker: this page shares listening drills. -->
-        <div class="preset-share" id="preset-share"
-             data-base-url="{{ url_for('listen_modes', lang_code=lang_code, hl=None, _external=True) }}"
-             data-deck-min="{{ deck_min }}"
-             data-deck-max="{{ deck_max }}">
-            <h2 class="preset-share-title">{{ get_text('preset_share_title') }}</h2>
-            <p class="preset-share-desc">{{ get_text('preset_share_desc') }}</p>
-
-            <div class="preset-share-controls">
-                <div class="preset-share-field">
-                    <span class="preset-share-label">{{ get_text('preset_share_range_label') }}</span>
-                    <div class="preset-share-range">
-                        <label class="preset-share-range-label">
-                            <span>{{ get_text('preset_share_from') }}</span>
-                            <input type="number" id="preset-range-min" class="preset-share-range-input"
-                                   min="{{ deck_min }}" max="{{ deck_max }}" step="1"
-                                   placeholder="{{ deck_min }}" inputmode="numeric">
-                        </label>
-                        <label class="preset-share-range-label">
-                            <span>{{ get_text('preset_share_to') }}</span>
-                            <input type="number" id="preset-range-max" class="preset-share-range-input"
-                                   min="{{ deck_min }}" max="{{ deck_max }}" step="1"
-                                   placeholder="{{ deck_max }}" inputmode="numeric">
-                        </label>
-                    </div>
-                </div>
-            </div>
-
+        <!-- A quiz for someone else is a friend challenge, as on the number
+             screen: everyone hears the same numbers. Folded by default. -->
+        <details class="preset-share preset-share-fold share-quiz">
+            <summary class="preset-share-summary">
+                <h2 class="preset-share-title">{{ get_text('share_quiz_title') }}</h2>
+                <span class="preset-share-chevron" aria-hidden="true">▾</span>
+            </summary>
+            <p class="preset-share-desc">{{ get_text('share_quiz_desc') }}</p>
             <div class="preset-share-row">
-                <input type="text" id="preset-share-url" class="preset-share-url" readonly
-                       aria-label="{{ get_text('preset_share_title') }}">
-                <button type="button" id="preset-share-copy" class="btn btn-primary preset-share-copy"
-                        data-i18n-copy="{{ get_text('preset_share_copy') }}"
-                        data-i18n-copied="{{ get_text('preset_share_copied') }}">
-                    {{ get_text('preset_share_copy') }}
-                </button>
+                <a href="{{ url_for('challenge_new', lang=lang_code, kind='listening') }}" class="btn btn-primary">
+                    {{ get_text('challenge_nav_button') }}
+                </a>
             </div>
-        </div>
+        </details>
 
         {% if has_learn_materials %}
         <div class="learn-cta">
@@ -131,6 +105,5 @@
 {% endblock %}
 
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/preset_link.js') }}"></script>
 <script src="{{ url_for('static', filename='js/quiz_listen.js') }}"></script>
 {% endblock %}

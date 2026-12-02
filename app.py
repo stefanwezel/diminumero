@@ -761,15 +761,23 @@ def _session_number_system(lang_code, requested=None):
 def _drill_number_system(lang_code):
     """The numeral system the running drill asks its questions in.
 
-    The session's, except during a friend challenge, which always runs on the
-    language's default (it is the same round for everyone) and so never writes
-    over the person's own choice: there is nothing to put back however the
-    challenge ends, finished, abandoned for another drill or replaced by a
-    second challenge.
+    The session's, except during a friend challenge, which runs on its own:
+    the language's default, or the system a round sent after it was played
+    was played in (it is the same round for everyone). Read from the round's
+    entry, never written to `number_system`, so the person's own choice is
+    never written over: there is nothing to put back however the challenge
+    ends, finished, abandoned for another drill or replaced by a second one.
     """
-    if session.get("challenge"):
-        return resolve_number_system(lang_code, None)
-    return resolve_number_system(lang_code, session.get("number_system"))
+    running = session.get("challenge")
+    if running:
+        return resolve_number_system(lang_code, running.get("system") or None)
+    # Fixed when the drill starts (_seed_quiz_session()): `?system=` on the
+    # config screen and the menu's pills change `number_system` without ending
+    # a drill, which must not switch the questions still to come, nor what a
+    # finished round is sent to a friend as (_finished_drill()).
+    return resolve_number_system(
+        lang_code, session.get("drill_system") or session.get("number_system")
+    )
 
 
 def _session_usage_weights(lang_code, system_key=None):
@@ -1190,9 +1198,16 @@ def _seed_quiz_session(
     session["number_system"] = resolve_number_system(
         lang_code, system if system is not None else saved_system
     )
+    # The system this drill asks in, for the whole drill. `number_system` is
+    # the person's choice and may change before the drill ends.
+    session["drill_system"] = session["number_system"]
     session["score"] = 0
     session["total_questions"] = 0
     session["asked_numbers"] = []
+    # The numbers actually answered, in order: what the round was, should its
+    # player send it to a friend (_finished_drill()). Not `asked_numbers`,
+    # which also holds questions cleared without an answer.
+    session["answered_numbers"] = []
     session["mode"] = mode
     session["magnitude_level"] = magnitude_level
     if num_range:
@@ -1208,7 +1223,14 @@ def _count_answer():
     Counting the drill here rather than in `_seed_quiz_session()` is what
     keeps crawlers out of the usage counts: a shared drill link seeds a
     session on a plain GET, but only a person submits an answer.
+
+    Every caller still has the question mounted, so this is also where the
+    answered number is recorded. Not in a friend challenge, which is already
+    a challenge, and whose session holds no list of its numbers.
     """
+    number = session.get("current_number")
+    if not session.get("challenge") and number is not None:
+        session["answered_numbers"] = [*session.get("answered_numbers", []), number]
     session["total_questions"] = session.get("total_questions", 0) + 1
     if session["total_questions"] == 1:
         quiz_stats.record_started(
@@ -1218,6 +1240,20 @@ def _count_answer():
             _drill_number_system(session.get("learn_language")),
             session.get("quiz_source", quiz_stats.SOURCE_FORM),
         )
+
+
+def _count_revealed_question():
+    """Reveal the mounted question, counting it as a wrong answer, once.
+
+    A second Reveal (a double tap, or Back and Reveal again) finds it already
+    revealed and counts nothing, and a Reveal with no question mounted has
+    nothing to count: either would end the round a question early, and put
+    a number twice into the round a friend is sent (answered_numbers).
+    """
+    if "current_number" not in session or session.get("current_revealed"):
+        return
+    _count_answer()
+    session["current_revealed"] = True
 
 
 def _session_numbers(lang_code):
@@ -1280,7 +1316,7 @@ def _challenge_numbers(running):
     _, deck = _challenge_deck(ch)
     if deck is None:
         return []
-    return challenge.draw_numbers(deck, ch.seed, ch.mode)
+    return challenge.planned_numbers(ch, deck)
 
 
 def _question_options(deck, number, correct_answer):
@@ -1327,10 +1363,6 @@ def number_modes(lang_code):
         lang_code=lang_code,
         get_text=get_text,
         has_learn_materials=has_learn_materials,
-        has_audio_mode=lang_code in get_languages_with_audio_mode()
-        and _system_has_audio(lang_code, number_system),
-        deck_min=min(numbers),
-        deck_max=max(numbers),
         magnitude_level=session.get("magnitude_level", 1),
         number_systems=_number_system_context(lang_code, number_system),
         number_system_range_notice=range_notice,
@@ -1935,6 +1967,11 @@ def _results_redirect(lang_code):
         session["show_perfect_splash"] = True
     if elapsed is not None and elapsed < speed_limit and score_percentage > 80:
         session["show_speed_splash"] = True
+    # The round's time, kept for sending it as a challenge: the results page
+    # works it out again on every view, and the time spent there isn't the
+    # round's. Once only, so a last answer sent twice doesn't move it.
+    if elapsed is not None and "quiz_seconds" not in session:
+        session["quiz_seconds"] = int(elapsed)
 
     quiz_stats.record_finished(session.get("quiz_run"))
     return redirect(url_for("results", lang_code=lang_code))
@@ -1959,9 +1996,7 @@ def start_quiz(lang_code):
     # Read magnitude level from form, validate (int 1-5, default 1)
     magnitude_level, _ = _parse_magnitude(request.form.get("magnitude_level"))
 
-    # The share-link builder on the config screen also feeds its range and
-    # numeral system into these forms, so pressing Start gives the teacher the
-    # same drill the link they just copied produces.
+    # The config screen's forms carry the numeral system.
     system = resolve_number_system(
         lang_code, request.form.get("system") or session.get("number_system")
     )
@@ -1970,9 +2005,11 @@ def start_quiz(lang_code):
     except ValueError:
         flash(get_text("flash_language_load_error"), "error")
         return redirect(url_for("mode_selection", lang_code=lang_code))
+    # Try again after a drill started from a shared link (?range=) keeps its
+    # range, as Listening's does; the config screen's Start sends none.
     num_range, _ = _parse_range(request.form.get("range"), numbers)
 
-    _seed_quiz_session(lang_code, mode, magnitude_level, num_range, system)
+    _seed_quiz_session(lang_code, mode, magnitude_level, num_range, system=system)
 
     # Redirect to appropriate quiz
     if mode == "easy":
@@ -2111,8 +2148,7 @@ def quiz_advanced(lang_code):
         # Two-step reveal: mark the question as revealed and re-render the same
         # question so the modal can show the answer. Counts as a wrong attempt.
         if "reveal" in request.form:
-            _count_answer()
-            session["current_revealed"] = True
+            _count_revealed_question()
             return redirect(url_for("quiz_advanced", lang_code=lang_code))
 
         # Advance from a revealed question. The wrong attempt was already
@@ -2133,6 +2169,12 @@ def quiz_advanced(lang_code):
             session.pop("correct_answer", None)
             if session.get("total_questions", 0) >= QUESTIONS_PER_QUIZ:
                 return _results_redirect(lang_code)
+            return redirect(url_for("quiz_advanced", lang_code=lang_code))
+
+        # A revealed question has already counted as a wrong answer; only
+        # `next` moves on. An answer from a page left open before the reveal
+        # (Back) would count it a second time.
+        if session.get("current_revealed"):
             return redirect(url_for("quiz_advanced", lang_code=lang_code))
 
         # Process the submitted answer
@@ -2270,8 +2312,7 @@ def quiz_hardcore(lang_code):
         # Two-step reveal: mark the question as revealed and re-render the same
         # question so the modal can show the answer. Counts as a wrong attempt.
         if "reveal" in request.form:
-            _count_answer()
-            session["current_revealed"] = True
+            _count_revealed_question()
             return redirect(url_for("quiz_hardcore", lang_code=lang_code))
 
         # Advance from a revealed question. The wrong attempt was already
@@ -2292,6 +2333,12 @@ def quiz_hardcore(lang_code):
             session.pop("correct_answer", None)
             if session.get("total_questions", 0) >= QUESTIONS_PER_QUIZ:
                 return _results_redirect(lang_code)
+            return redirect(url_for("quiz_hardcore", lang_code=lang_code))
+
+        # A revealed question has already counted as a wrong answer; only
+        # `next` moves on. An answer from a page left open before the reveal
+        # (Back) would count it a second time.
+        if session.get("current_revealed"):
             return redirect(url_for("quiz_hardcore", lang_code=lang_code))
 
         # Process the submitted answer
@@ -2417,12 +2464,13 @@ def _listening_deck(lang_code):
 
 @app.route("/<lang_code>/listening")
 def listen_modes(lang_code):
-    """Listening config screen: the magnitude dial and the share-link builder.
+    """Listening config screen: the magnitude dial, Start, and Share a quiz.
 
     The counterpart of /<lang>/numbers. Before this, the menu tile dropped
     straight into a drill, so a listening round could be neither configured
-    nor shared. Same preset-link contract as the number config screen, minus
-    the mode picker — the mode here is listening.
+    nor shared. Sharing is a friend challenge now, as on the number screen;
+    links made by the share-link builder that was here before (?range=,
+    ?magnitude=) still start the drill they describe.
     """
     if not is_language_ready(lang_code):
         flash(get_text("flash_invalid_language"), "error")
@@ -2453,10 +2501,6 @@ def listen_modes(lang_code):
         lang_code=lang_code,
         get_text=get_text,
         has_learn_materials=lang_code in get_languages_with_learn_materials(),
-        # The bounds of what can actually be played, not of the whole deck:
-        # a range the MP3s don't cover is a range with nothing to hear.
-        deck_min=min(playable),
-        deck_max=max(playable),
         magnitude_level=session.get("magnitude_level", 1),
         show_magnitude=quiz_logic.spans_multiple_magnitudes(playable),
         reference_links=_reference_links(lang_code),
@@ -2513,8 +2557,7 @@ def listen_start(lang_code):
         flash(get_text("flash_language_load_error"), "error")
         return redirect(url_for("mode_selection", lang_code=lang_code))
 
-    # The overview's share builder feeds its range into this form too, so
-    # pressing Start gives the same drill as the link it just built.
+    # Try again after a quiz started from a shared link (?range=) keeps its range.
     num_range, _ = _parse_range(request.form.get("range"), playable)
 
     _seed_quiz_session(lang_code, "audio", magnitude_level, num_range, system=system)
@@ -2549,8 +2592,7 @@ def listen_quiz(lang_code):
 
     if request.method == "POST":
         if "reveal" in request.form:
-            _count_answer()
-            session["current_revealed"] = True
+            _count_revealed_question()
             return redirect(url_for("listen_quiz", lang_code=lang_code))
 
         if "next" in request.form:
@@ -2559,6 +2601,12 @@ def listen_quiz(lang_code):
             session.pop("correct_answer", None)
             if session.get("total_questions", 0) >= QUESTIONS_PER_QUIZ:
                 return _results_redirect(lang_code)
+            return redirect(url_for("listen_quiz", lang_code=lang_code))
+
+        # A revealed question has already counted as a wrong answer; only
+        # `next` moves on. An answer from a page left open before the reveal
+        # (Back) would count it a second time.
+        if session.get("current_revealed"):
             return redirect(url_for("listen_quiz", lang_code=lang_code))
 
         raw_answer = request.form.get("answer", "")
@@ -2732,6 +2780,8 @@ def results(lang_code):
         # to show — and this is the one surface easy mode ever reaches, since
         # it has no reveal step.
         notes=_notes_for(lang_code, session.get("asked_numbers") or [], "revealed"),
+        # "Challenge friends" under Try again: send this round to a friend.
+        drill_challenge=_drill_challenge_view(lang_code),
     )
 
 
@@ -2833,8 +2883,10 @@ def _challenge_languages():
 def _challenge_deck(ch):
     """(system, deck) a challenge draws from, or (None, None) if it can't run now.
 
-    Always the default numeral system, or the listening deck: a challenge is
-    the same round for everyone, so it can't depend on one player's settings.
+    The default numeral system, or the one a round sent after it was played
+    names, or the listening deck: a challenge is the same round for everyone,
+    so it can't depend on one player's settings. A system that isn't ready any
+    more makes the link a friendly 404 rather than a round in another system.
     """
     if ch is None or ch.is_verbs or not is_language_ready(ch.lang):
         return None, None
@@ -2842,7 +2894,9 @@ def _challenge_deck(ch):
         if ch.mode == "audio":
             system, deck = _challenge_listening_deck(ch.lang)
         else:
-            system = resolve_number_system(ch.lang, None)
+            system = resolve_number_system(ch.lang, ch.system or None)
+            if ch.system and system != ch.system:
+                return None, None
             deck = get_language_numbers(ch.lang, system)
     except ValueError:
         return None, None
@@ -2862,6 +2916,10 @@ def _challenge_type_label(ch):
     if ch.mode == "audio":
         return get_text("challenge_type_listening")
     kind = "challenge_type_verbs" if ch.is_verbs else "challenge_type_numbers"
+    if ch.system:
+        # Traditional Welsh is a different round from decimal Welsh: say so.
+        system = _number_system_label(ch.lang, ch.system)
+        return f"{get_text(kind)} · {system} · {get_text('mode_' + ch.mode)}"
     return f"{get_text(kind)} · {get_text('mode_' + ch.mode)}"
 
 
@@ -3047,6 +3105,9 @@ def _drop_numbers_challenge():
         "score",
         "total_questions",
         "asked_numbers",
+        "answered_numbers",
+        "quiz_seconds",
+        "drill_system",
         "number_range",
         "quiz_start_time",
         "quiz_run",
@@ -3234,10 +3295,20 @@ def _challenge_player(me, seed, name):
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
-def _note_challenge_player(me):
-    """Give the session's challenge memory its random value, once."""
+def _note_challenge_player(me, run=None):
+    """Give the session's challenge memory its random value, once.
+
+    With `run` (a finished drill's usage-count token) it is derived from that
+    instead of drawn: two requests racing to send the same drill, before
+    either has put a value in the session, then agree on it, and so on the
+    sender's one row (results_challenge()).
+    """
     if not me.get("player"):
-        me["player"] = secrets.token_urlsafe(12)
+        me["player"] = (
+            challenge.derived_token(app.secret_key, f"drill-player:{run}")
+            if run
+            else secrets.token_urlsafe(12)
+        )
 
 
 def _record_challenge_score(seed, player, name, score, seconds):
@@ -3316,17 +3387,31 @@ def _challenge_result_redirect(running, score, started):
         flash(get_text("challenge_invalid_title"), "error")
         return redirect(url_for("challenge_new"))
 
-    score = min(max(int(score), 0), QUESTIONS_PER_QUIZ)
     seconds = int(time.time() - started) if started else challenge.MAX_SECONDS
-    seconds = min(max(seconds, 0), challenge.MAX_SECONDS)
-    me = dict(session.get("challenge_me") or {})
-    # Set when the round started; a round begun before that was so gets it now.
-    _note_challenge_player(me)
     # The name the round was started under, not whatever challenge_me holds
     # now: making another challenge mid-round replaces that one, and the
     # player key is hashed from the name. A round begun before the name was
     # kept with it falls back to challenge_me's.
-    name = running["name"] if "name" in running else me.get("name", "")
+    if "name" in running:
+        name = running["name"]
+    else:
+        name = (session.get("challenge_me") or {}).get("name", "")
+    return _store_challenge_result(
+        ch, token, name, score, seconds, bool(running.get("sender"))
+    )
+
+
+def _store_challenge_result(ch, token, name, score, seconds, sender):
+    """Put a round's score on challenge `ch` and send its player to their result.
+
+    The end of a challenge round (_challenge_result_redirect()), and of a
+    drill sent as a challenge after it was played (results_challenge()).
+    """
+    score = min(max(int(score), 0), QUESTIONS_PER_QUIZ)
+    seconds = min(max(int(seconds), 0), challenge.MAX_SECONDS)
+    me = dict(session.get("challenge_me") or {})
+    # Set when the round started; a round begun before that was so gets it now.
+    _note_challenge_player(me)
     try:
         result_id = _record_challenge_score(
             ch.seed, _challenge_player(me, ch.seed, name), name, score, seconds
@@ -3340,7 +3425,7 @@ def _challenge_result_redirect(running, score, started):
     session["challenge_me"] = challenge.remember_seed(me, "played", ch.seed)
     session["challenge_last"] = {
         "token": token,
-        "sender": bool(running.get("sender")),
+        "sender": sender,
         "result": result_id,
         # This round's own score, which the board shows only when it is the
         # player's best (and only when it could be stored).
@@ -3394,20 +3479,34 @@ def challenge_new():
             flash(get_text("challenge_flash_no_listening"), "info")
             kind = challenge.KIND_NUMBERS
 
+        system = ""
         if kind == challenge.KIND_LISTENING:
             mode = "audio"
         else:
             mode = request.form.get("difficulty")
             if mode not in challenge.NUMBER_MODES:
                 mode = challenge.DEFAULT_NUMBER_MODE
+            # Traditional Welsh is another round than decimal Welsh. Only the
+            # chosen language's list counts, and only a ready system that
+            # isn't the default goes on the token; Listening is never per
+            # system (its recordings are per number).
+            asked = request.form.get(f"system_{lang_code}")
+            if (
+                asked
+                and asked != get_default_number_system(lang_code)
+                and resolve_number_system(lang_code, asked) == asked
+            ):
+                system = asked
 
-        ch = challenge.Challenge(lang_code, mode, challenge.new_seed(), host=name)
+        ch = challenge.Challenge(
+            lang_code, mode, challenge.new_seed(), host=name, system=system
+        )
         return _mint_challenge(ch, name)
 
     # A language named in the URL ("New challenge" on a French challenge's
     # page) beats the defaults the browser remembers; one taken from the
     # session doesn't. challenge.js reads the difference from the form. The
-    # same goes for a kind ("Challenge a friend" links ask for verbs). With
+    # same goes for a kind ("Challenge friends" links ask for verbs). With
     # none asked for, and nothing remembered in the browser, it's Surprise me.
     lang_explicit = request.args.get("lang") in languages
     selected = request.args.get("lang") or session.get("learn_language")
@@ -3462,6 +3561,45 @@ def challenge_new():
         for code in languages
         if languages[code]["conj"]
     }
+    # The numeral system, for each language with two ready ones (Welsh). The
+    # config screen's "Share a quiz" asks for the one it is set to
+    # (`?system=`), as does "New challenge" after a round in it; otherwise
+    # it is the system this person drills in.
+    asked_system = request.args.get("system")
+    system_explicit = bool(asked_system) and (
+        resolve_number_system(selected, asked_system) == asked_system
+    )
+    system_settings = {}
+    for code in languages:
+        ready = get_ready_number_systems(code)
+        if len(ready) < 2:
+            continue
+        chosen = resolve_number_system(
+            code,
+            asked_system
+            if system_explicit and code == selected
+            else session.get("number_system"),
+        )
+        system_settings[code] = {
+            "default": get_default_number_system(code),
+            "options": [
+                {
+                    "key": system["key"],
+                    "label": _number_system_label(code, system["key"]),
+                    "checked": system["key"] == chosen,
+                }
+                for system in ready
+            ],
+        }
+    selected_system = next(
+        (
+            option
+            for option in system_settings.get(selected, {}).get("options", [])
+            if option["checked"]
+            and option["key"] != system_settings[selected]["default"]
+        ),
+        None,
+    )
     return render_template(
         "challenge_new.html",
         languages=languages,
@@ -3474,6 +3612,9 @@ def challenge_new():
         difficulty_explicit=difficulty_explicit,
         tenses_explicit=tenses_explicit,
         verb_settings=verb_settings,
+        system_settings=system_settings,
+        system_explicit=selected if system_explicit else "",
+        selected_system_label=selected_system["label"] if selected_system else "",
         logged_in="user" in session,
         login_url=url_for("challenge_login", next=_challenge_form_return()),
         name=name,
@@ -3602,14 +3743,19 @@ def challenge_result_page(token):
 
     Where their last answer (or Exit) lands, and only for the session that
     played it, until another drill starts; anyone else, this address sent by
-    mistake included, goes to the link. It reads as sent or as received
-    depending on where the round was started (`sender`).
+    mistake included, goes to the link. A finished number drill sent as a
+    challenge keeps its result while its results page is there, whose button
+    leads here, even after another challenge was played (_sent_drill_last()).
+    It reads as sent or as received depending on where the round was started
+    (`sender`).
     """
     ch = challenge.Challenge.decode(token, app.secret_key)
     if not _challenge_playable(ch):
         return _challenge_invalid_page()
     last = session.get("challenge_last")
     if not (isinstance(last, dict) and last.get("token") == token):
+        last = _sent_drill_last(token)
+    if last is None:
         return redirect(url_for("challenge_page", token=token))
     return _render_challenge(ch, token, "finished", bool(last.get("sender")), last)
 
@@ -3636,14 +3782,17 @@ def challenge_sender_page(token):
 def _new_challenge_url(ch):
     """The create form, set to the same kind of round as `ch`.
 
-    What "New challenge" opens: the same language, kind and difficulty (and,
-    for verbs, tenses), with Start and Share at the top, so playing the same
-    kind of round again takes no more clicks than it would from a button that
-    made one directly, and changing something takes no more either.
+    What "New challenge" opens: the same language, kind and difficulty (and
+    numeral system, or for verbs, tenses), with Start and Share at the top,
+    so playing the same kind of round again takes no more clicks than it
+    would from a button that made one directly, and changing something takes
+    no more either.
     """
     args = {"lang": ch.lang, "kind": ch.kind}
     if ch.mode != "audio":
         args["difficulty"] = ch.mode
+    if ch.system:
+        args["system"] = ch.system
     if ch.is_verbs:
         args["tenses"] = list(ch.tenses)
         if ch.optional_person:
@@ -3885,7 +4034,7 @@ def _begin_challenge(ch, token, raw_name, sender=False):
     name = challenge.clean_name(raw_name)
 
     # No system: the session keeps the person's own, and the round runs on the
-    # default regardless (_drill_number_system()).
+    # challenge's (_drill_number_system(), from the entry below).
     _seed_quiz_session(
         ch.lang,
         ch.mode,
@@ -3905,6 +4054,8 @@ def _begin_challenge(ch, token, raw_name, sender=False):
         "sender": sender,
         "name": name,
     }
+    if ch.system:
+        session["challenge"]["system"] = ch.system
     # The sender has accepted nothing; tell them where the link will be instead.
     flash(
         get_text(
@@ -3966,6 +4117,187 @@ def _begin_verb_challenge(ch, token, raw_name, sender=False):
         "info",
     )
     return redirect(url_for("conjugate_practice", lang_code=ch.lang))
+
+
+# ----- A finished drill, sent as a challenge -----
+# A classic number drill that reached its last answer can be sent to a friend
+# from its results page ("Challenge friends", under Try again): the friend
+# plays the same numbers, in the same order, and the drill's score is already
+# on the board as the one to beat. The token carries the numbers themselves
+# (challenge.Challenge.numbers), since a random drill has no seed to redraw
+# them from; from there on it is an ordinary challenge.
+
+
+def _finished_drill(lang_code):
+    """The number drill this session just finished, as a challenge would carry it.
+
+    A dict of its mode, numbers, numeral system ("" for the default), score
+    and time, or None. Only a classic drill that reached its last answer:
+    every question answered and recorded, and its time stamped by
+    _results_redirect(). Exit part-way stamps no time, so a round cut short
+    is never sent as one, and a friend challenge's own round ends on its own
+    page before results() could offer it. Nor a drill without a usage-count
+    token (one seeded before there were any): the token is what keeps a drill
+    to one challenge however often it is sent (results_challenge()).
+    """
+    if session.get("challenge") or session.get("learn_language") != lang_code:
+        return None
+    if not session.get("quiz_run"):
+        return None
+    mode = session.get("mode")
+    if mode not in challenge.MODE_CODES:
+        return None
+    numbers = session.get("answered_numbers")
+    seconds = session.get("quiz_seconds")
+    if not (
+        isinstance(numbers, list)
+        and len(numbers) == QUESTIONS_PER_QUIZ
+        and all(isinstance(n, int) and not isinstance(n, bool) for n in numbers)
+    ):
+        return None
+    if not isinstance(seconds, int) or isinstance(seconds, bool):
+        return None
+    # Listening's recordings are per number, not per system, and a listening
+    # challenge always plays the default deck's.
+    system = "" if mode == "audio" else _drill_number_system(lang_code)
+    if system == get_default_number_system(lang_code):
+        system = ""
+    return {
+        "mode": mode,
+        "numbers": numbers,
+        "system": system,
+        "score": min(max(int(session.get("score", 0)), 0), QUESTIONS_PER_QUIZ),
+        "seconds": min(max(seconds, 0), challenge.MAX_SECONDS),
+    }
+
+
+def _drill_as_challenge(lang_code, drill, seed="", host=""):
+    """The challenge that replays `drill` (from _finished_drill())."""
+    return challenge.Challenge(
+        lang_code,
+        drill["mode"],
+        seed,
+        host=host,
+        numbers=tuple(drill["numbers"]),
+        system=drill["system"],
+    )
+
+
+def _drill_shared():
+    """The challenge this session's finished drill was already sent as, or None.
+
+    Keyed by the drill's usage-count token, which every drill gets its own of,
+    so a second press (or Back and press again) opens the same challenge
+    rather than making a second one with a board of its own. Any new number
+    drill clears the session, and this with it. A dict of the challenge's
+    `token` and, for its result page, the `last` it was sent with.
+    """
+    shared = session.get("drill_shared")
+    run = session.get("quiz_run")
+    if isinstance(shared, dict) and run and shared.get("run") == run:
+        return shared
+    return None
+
+
+def _drill_shared_token():
+    """The token of the challenge this drill was sent as (_drill_shared()), or None."""
+    shared = _drill_shared()
+    return shared.get("token") if shared else None
+
+
+def _sent_drill_last(token):
+    """The result-page state of the drill sent as challenge `token`, or None.
+
+    For challenge_result_page(), when challenge_last has moved on to another
+    challenge (a verb challenge played since) while the sent drill's results
+    page, and its button to this result, is still there.
+    """
+    shared = _drill_shared()
+    if shared and shared.get("token") == token and isinstance(shared.get("last"), dict):
+        return shared["last"]
+    return None
+
+
+def _drill_challenge_view(lang_code):
+    """What the results page's "Challenge friends" shows, or None for nothing.
+
+    After the round was sent: a link to its result page. Before: the panel's
+    text and name field. Nothing for a round that can't be sent, or that a
+    friend couldn't play (a listening deck without enough recordings).
+    """
+    shared = _drill_shared_token()
+    if shared:
+        return {"result_url": url_for("challenge_result_page", token=shared)}
+    drill = _finished_drill(lang_code)
+    if drill is None or not _challenge_playable(_drill_as_challenge(lang_code, drill)):
+        return None
+    name, name_suggested = _challenge_name_default()
+    return {
+        "text": get_text("challenge_drill_text").format(
+            QUESTIONS_PER_QUIZ,
+            drill["score"],
+            QUESTIONS_PER_QUIZ,
+            challenge.format_seconds(drill["seconds"]),
+        ),
+        "name": name,
+        "name_suggested": name_suggested,
+        "login_name": _login_first_name(),
+        "name_max": challenge.NAME_MAX,
+    }
+
+
+@app.route("/<lang_code>/results/challenge", methods=["POST"])
+def results_challenge(lang_code):
+    """Send the drill just finished to a friend: the same numbers, its score to beat.
+
+    Mints a challenge carrying the round's numbers, puts the drill's score and
+    time on its board under the name the panel showed, and lands on the
+    player's result page, with the link to send, exactly as if they had
+    played it as a challenge from its sender's page.
+    """
+    if not is_language_ready(lang_code):
+        return redirect(url_for("index"))
+    if session.get("learn_language") != lang_code:
+        return redirect(url_for("results", lang_code=lang_code), code=303)
+    shared = _drill_shared_token()
+    if shared:
+        return redirect(url_for("challenge_result_page", token=shared), code=303)
+    drill = _finished_drill(lang_code)
+    if drill is None:
+        return redirect(url_for("results", lang_code=lang_code), code=303)
+    # The panel has a name field; a request without one takes what it would
+    # have shown, which the result page then shows on the board.
+    if "name" in request.form:
+        name = challenge.clean_name(request.form.get("name"))
+    else:
+        name = _challenge_name_default()[0]
+    # Derived from the drill rather than drawn, as is the sender's player
+    # value: two presses that race each other (a double click without JS,
+    # before either response has set drill_shared) mint the same challenge
+    # and the same row on its board, not two boards. Back and press again is
+    # caught above, by drill_shared. _finished_drill() vouches for the token.
+    run = session["quiz_run"]
+    seed = challenge.derived_seed(app.secret_key, f"drill:{run}")
+    ch = _drill_as_challenge(lang_code, drill, seed, host=name)
+    if not _challenge_playable(ch):
+        return redirect(url_for("results", lang_code=lang_code), code=303)
+    me = challenge.remember_seed(session.get("challenge_me"), "created", ch.seed)
+    _note_challenge_name(me, name)
+    _note_challenge_player(me, run)
+    session["challenge_me"] = me
+    token = ch.encode(app.secret_key)
+    response = _store_challenge_result(
+        ch, token, name, drill["score"], drill["seconds"], sender=True
+    )
+    # With the result page's own state: another challenge played meanwhile
+    # (a verb challenge leaves this drill's results page in place) replaces
+    # challenge_last, and the button on that page must still open this.
+    session["drill_shared"] = {
+        "run": run,
+        "token": token,
+        "last": dict(session["challenge_last"]),
+    }
+    return response
 
 
 @app.route("/privacy")

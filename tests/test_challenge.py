@@ -506,6 +506,104 @@ class TestCreate:
         assert shared.group(1) == f"http://localhost{url}"
 
 
+class TestNumeralSystem:
+    """Traditional Welsh is another round than decimal: the form can make either."""
+
+    def _make(self, client, **fields):
+        data = {"lang": "cy", "kind": "numbers", "difficulty": "advanced"}
+        data.update(fields)
+        response = client.post("/challenge", data=data)
+        assert response.status_code == 303
+        return response.location.removesuffix("/share")
+
+    def test_only_a_language_with_two_ready_systems_gets_a_choice(self, client):
+        html = client.get("/challenge?lang=cy").get_data(as_text=True)
+        lists = re.findall(r'data-system-lang="([^"]+)"', html)
+        assert lists == ["cy"]
+        assert _checked(html, "system_cy") == ["decimal"]
+        assert "Ugeiniol" in html and "Degol" in html
+        # Shown for Welsh, which it is set to.
+        field = re.search(r'<fieldset[^>]*id="challenge-system"[^>]*>', html).group(0)
+        assert "hidden" not in field
+        # Set to Spanish it's there for the browser to switch to, but hidden.
+        html = client.get("/challenge?lang=es").get_data(as_text=True)
+        field = re.search(r'<fieldset[^>]*id="challenge-system"[^>]*>', html).group(0)
+        assert "hidden" in field
+
+    def test_a_traditional_challenge_is_played_in_traditional(self, client, friend):
+        url = self._make(client, system_cy="traditional", name="Alex")
+        ch = _decode(url)
+        assert ch.system == "traditional" and not ch.numbers
+        html = friend.get(url).get_data(as_text=True)
+        assert "Numbers · Ugeiniol · Advanced" in html
+
+        friend.post(f"/challenge/{_token(url)}/start", data={"name": "Bea"})
+        traditional = get_language_numbers("cy", "traditional")
+        for _ in range(QUESTIONS_PER_QUIZ):
+            friend.get("/cy/quiz/advanced")
+            with friend.session_transaction() as sess:
+                number, word = sess["current_number"], sess["correct_answer"]
+            assert traditional[number] == word
+            friend.post("/cy/quiz/advanced", data={"answer": word})
+        # The friend's own system is untouched.
+        with friend.session_transaction() as sess:
+            assert sess.get("number_system") in (None, "decimal")
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"system_cy": "decimal"},
+            {"system_cy": "vigesimal"},
+            # Another language's list, or a system Spanish doesn't have.
+            {"lang": "es", "system_cy": "traditional"},
+            {"lang": "es", "system_es": "traditional"},
+        ],
+    )
+    def test_anything_else_is_the_default(self, client, fields):
+        ch = _decode(self._make(client, **fields))
+        assert ch.system == ""
+
+    def test_the_form_starts_on_the_system_this_person_drills_in(self, client):
+        assert client.get("/cy/numbers?system=traditional").status_code == 200
+        html = client.get("/challenge").get_data(as_text=True)
+        assert _checked(html, "system_cy") == ["traditional"]
+        # Not asked for in the URL: what the browser remembers may replace it.
+        assert "data-system-explicit" not in html
+
+    def test_a_system_in_the_url_is_preselected_and_named(self, client):
+        html = client.get(
+            "/challenge?lang=cy&kind=numbers&system=traditional"
+        ).get_data(as_text=True)
+        assert _checked(html, "system_cy") == ["traditional"]
+        assert 'data-system-explicit="cy"' in html
+        summary = re.search(r'id="challenge-go-summary">([^<]*)<', html).group(1)
+        assert "Numbers · Ugeiniol · Advanced" in summary
+        # The default isn't named, as on a challenge's own page.
+        html = client.get("/challenge?lang=cy&kind=numbers").get_data(as_text=True)
+        summary = re.search(r'id="challenge-go-summary">([^<]*)<', html).group(1)
+        assert "Degol" not in summary and "Ugeiniol" not in summary
+
+    def test_new_challenge_asks_for_the_same_system(self, client):
+        response = client.post(
+            "/challenge",
+            data={
+                "lang": "cy",
+                "kind": "numbers",
+                "difficulty": "advanced",
+                "system_cy": "traditional",
+                "go": "1",
+            },
+        )
+        assert response.status_code == 302
+        result, _ = _play(client)
+        assert _decode(result).system == "traditional"
+        link = _new_challenge_link(client.get(result).get_data(as_text=True))
+        assert "system=traditional" in link
+        assert _checked(client.get(link).get_data(as_text=True), "system_cy") == [
+            "traditional"
+        ]
+
+
 class TestSenderAndRecipient:
     """The link is always the page of someone who was sent it; its maker has
     their own page, so the two never mix, even in the same browser."""
@@ -541,8 +639,8 @@ class TestSenderAndRecipient:
         assert "Your challenge has started" in quiz
         result_url, _ = _play(client)
         html = client.get(result_url).get_data(as_text=True)
-        assert "Share the challenge with a friend" in html
-        assert "Now send it to a friend and see who wins." in html
+        assert "Share the challenge with friends" in html
+        assert "Now send it to friends and see who wins." in html
         assert "with your score to beat" in html
         assert "Send your result back" not in html
 
@@ -557,7 +655,7 @@ class TestSenderAndRecipient:
         assert "Send your result back" in html
         assert "Now send it back and see who wins." in html
         assert "send it back, or on to someone new" in html
-        assert "Share the challenge with a friend" not in html
+        assert "Share the challenge with friends" not in html
         # The result page keeps reading that way on a reload.
         assert "Send your result back" in client.get(result_url).get_data(as_text=True)
 
@@ -577,7 +675,7 @@ class TestSenderAndRecipient:
         assert _h1(html) == "You scored 5/10"
         assert "Send your result back" in html
         assert "send it back, or on to someone new" in html
-        assert "Share the challenge with a friend" not in html
+        assert "Share the challenge with friends" not in html
         assert "with your score to beat" not in html
 
     def test_only_its_maker_can_start_as_the_sender(self, client, friend):
@@ -594,7 +692,7 @@ class TestSenderAndRecipient:
         )
         result_url, _ = _play(client)
         html = client.get(result_url).get_data(as_text=True)
-        assert "Share the challenge with a friend" in html
+        assert "Share the challenge with friends" in html
 
     def test_the_link_on_a_result_page_opens_the_invitation(self, client):
         """Opening the link your result page offers shows what a friend sees,
@@ -717,7 +815,7 @@ class TestFlow:
         assert _h1(html) == "You scored 7/10"
         # Alex made it, so there is nobody to send it "back" to: the link is
         # the challenge, with Alex's score on it.
-        assert "Share the challenge with a friend" in html
+        assert "Share the challenge with friends" in html
         assert "Send your result back" not in html
         assert "plays the same 10 questions, with your score to beat" in html
         assert "challenge-you" in html

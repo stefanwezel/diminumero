@@ -4688,6 +4688,49 @@ html {
     }
 }
 
+/* Folded by default on the config screens (the share builder, the worksheet
+   box): few people use them. The summary covers the whole box, padding
+   included, so the closed box is one click target. */
+.preset-share-fold + .preset-share-fold {
+    margin-top: 12px;
+}
+.preset-share-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: -18px -20px;
+    padding: 18px 20px;
+    border-radius: 14px;
+    cursor: pointer;
+    list-style: none;
+}
+.preset-share-summary::-webkit-details-marker { display: none; }
+.preset-share-summary::marker { content: ""; }
+.preset-share-summary:focus-visible {
+    outline: 2px solid #C2F970;
+    outline-offset: -2px;
+}
+.preset-share-summary .preset-share-title {
+    margin: 0;
+}
+.preset-share-fold[open] > .preset-share-summary {
+    margin-bottom: -12px;
+}
+.preset-share-chevron {
+    flex-shrink: 0;
+    color: #C9BCD8;
+    font-size: 1.2rem;
+    line-height: 1;
+    transition: transform 0.2s ease, color 0.15s ease;
+}
+.preset-share-summary:hover .preset-share-chevron {
+    color: #C2F970;
+}
+.preset-share-fold[open] .preset-share-chevron {
+    transform: rotate(180deg);
+}
+
 /* ===== Numeral systems ===== */
 /* Only ever rendered for a language that declares more than one (Welsh
    decimal vs traditional). Single-system languages get no markup at all. */

@@ -1,4 +1,4 @@
-/* "Challenge a friend" in the fixed top-right bar, on the landing page and on
+/* "Challenge friends" in the fixed top-right bar, on the landing page and on
    each language's menu (templates/_challenge_button.html). It lives outside
    the page flow, so neither page's own layout changes. One set of colours for
    both themes: the site's accent pink reads on either. The pulsing dot's
@@ -65,4 +65,91 @@
 }
 @media (prefers-reduced-motion: reduce) {
     .btn-challenge-dot { animation: none; }
+}
+
+/* A finished drill's "Challenge friends" (templates/_challenge_drill_button.html),
+   on its results page right under Try again: the same size as that button
+   (both themes give it the same metrics), in the challenge pink above. A
+   <summary> opening a small panel in the page, which borrows .preset-share,
+   the share-link box, so each theme styles it. */
+/* A full row of the actions grid, as the <details> before the round is sent
+   and as the plain link after. */
+.results-actions .challenge-drill,
+.results-actions > .btn-challenge-drill { grid-column: 1 / -1; }
+.btn-challenge-drill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 20px;
+    border: none;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #E54F6D 0%, #C2366F 100%);
+    color: #FFFFFF;
+    font-size: 1.3rem;
+    font-weight: 600;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    text-decoration: none;
+    cursor: pointer;
+    box-shadow: 0 4px 15px rgba(229, 79, 109, 0.35);
+    transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+@media (hover: hover) {
+    .btn-challenge-drill:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 10px 30px rgba(229, 79, 109, 0.5);
+    }
+}
+.btn-challenge-drill:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+.challenge-drill > summary { list-style: none; }
+.challenge-drill > summary::-webkit-details-marker { display: none; }
+.challenge-drill > summary::marker { content: ""; }
+.challenge-drill-panel {
+    max-width: none;
+    margin: 12px 0 0;
+    text-align: start;
+}
+.challenge-drill-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+}
+.challenge-drill-text {
+    margin: 0 0 4px;
+    font-size: 1rem;
+    line-height: 1.45;
+}
+.challenge-drill-label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    opacity: 0.85;
+}
+.challenge-drill-name {
+    flex: 0 0 auto;
+    width: 100%;
+    box-sizing: border-box;
+    /* Under 16px, iOS zooms the page in when the field takes focus. */
+    font-size: 16px;
+}
+.challenge-drill-submit {
+    align-self: flex-end;
+    margin: 4px 0 0;
+    padding: 10px 20px;
+    font-size: 0.95rem;
+}
+/* "Challenge friends" is longer than "Try again": on a phone it would wrap
+   at Try again's size and stand twice as tall. A little smaller keeps it to
+   one line in most languages and about the same height. */
+@media (max-width: 480px) {
+    .btn-challenge-drill {
+        padding: 20px 12px;
+        font-size: 1.1rem;
+        letter-spacing: 0.5px;
+    }
 }
