@@ -92,6 +92,7 @@ from languages import (
     is_language_ready,
     resolve_number_system,
 )
+from languages.listening import get_listening_numbers
 from languages.notes_loader import get_notes
 from languages.number_reference import (
     REFERENCE_RANGES,
@@ -780,17 +781,38 @@ def _drill_number_system(lang_code):
     )
 
 
-def _session_usage_weights(lang_code, system_key=None):
-    """How often each number of the active deck is worth asking, or None.
+def _session_usage_weights(lang_code, deck):
+    """How often each number of the running drill's `deck` is worth asking, or None.
 
     Declared by the deck itself (traditional Welsh is the only one so far), so
-    every other language draws exactly as it did before.
+    every other language's number drills draw exactly as they did before. A
+    Listening drill multiplies in its band balance (_listening_band_weights()),
+    so the numbers recorded beyond the deck add variety, not larger numbers.
     """
-    if system_key is None:
-        system_key = _drill_number_system(lang_code)
-    return get_number_usage_weights(
-        lang_code, resolve_number_system(lang_code, system_key)
-    )
+    system = resolve_number_system(lang_code, _drill_number_system(lang_code))
+    declared = get_number_usage_weights(lang_code, system)
+    if session.get("mode") != "audio":
+        return declared
+    balance = _listening_band_weights(lang_code, system, deck)
+    if not declared:
+        return balance or None
+    return {
+        num: declared.get(num, 1.0) * balance.get(num, 1.0)
+        for num in set(declared) | set(balance)
+    }
+
+
+def _listening_band_weights(lang_code, system, pool):
+    """{number: multiplier} that gives a Listening draw from `pool` the deck's mix.
+
+    Listening plays the deck plus the numbers recorded beyond it, many more of
+    them three-digit and above. Balanced against the part of the pool the drill
+    deck has (quiz_logic.band_balance_weights()), each magnitude band is asked
+    as often as it was when Listening could play only the deck, at every dial
+    level and within a shared link's range. Empty when the pool is the deck.
+    """
+    deck = get_language_numbers(lang_code, system)
+    return quiz_logic.band_balance_weights(pool, [num for num in pool if num in deck])
 
 
 def _system_has_audio(lang_code, system_key):
@@ -1256,15 +1278,18 @@ def _count_revealed_question():
     session["current_revealed"] = True
 
 
-def _session_numbers(lang_code):
+def _session_numbers(lang_code, listening=False):
     """The deck for the running quiz.
 
     The language's numbers in the session's numeral system, narrowed to the
     session's range when the quiz was started from a link that set one. Every
     question of the drill goes through here, so question 2 stays in the
-    teacher's system and range just like question 1.
+    teacher's system and range just like question 1. A Listening drill
+    (`listening`) has the numbers recorded beyond the deck too; the caller
+    narrows them to the clips on disk.
     """
-    numbers = get_language_numbers(lang_code, _drill_number_system(lang_code))
+    load = get_listening_numbers if listening else get_language_numbers
+    numbers = load(lang_code, _drill_number_system(lang_code))
     num_range = session.get("number_range")
     if not num_range or len(num_range) != 2:
         return numbers
@@ -1300,7 +1325,7 @@ def _next_question(lang_code, deck):
         deck,
         exclude,
         magnitude_level=magnitude_level,
-        usage_weights=_session_usage_weights(lang_code),
+        usage_weights=_session_usage_weights(lang_code, deck),
     )
 
 
@@ -1313,10 +1338,13 @@ def _challenge_numbers(running):
     the round everyone else plays.
     """
     ch = challenge.Challenge.decode(running.get("token"), app.secret_key)
-    _, deck = _challenge_deck(ch)
+    system, deck = _challenge_deck(ch)
     if deck is None:
         return []
-    return challenge.planned_numbers(ch, deck)
+    weights = (
+        _listening_band_weights(ch.lang, system, deck) if ch.mode == "audio" else None
+    )
+    return challenge.planned_numbers(ch, deck, weights)
 
 
 def _question_options(deck, number, correct_answer):
@@ -2454,11 +2482,12 @@ def _listening_deck(lang_code):
     Audio is per language, not per numeral system: a system without MP3s
     (traditional Welsh) listens on the default deck instead, and the system is
     returned alongside the deck so callers seed the session with the one the
-    deck actually came from. `playable_numbers` is empty when no MP3 of this
-    language's deck is on disk.
+    deck actually came from. The deck here is the listening one, with the
+    numbers recorded beyond the drill deck (languages/listening.py).
+    `playable_numbers` is empty when none of its MP3s is on disk.
     """
     system = _audio_number_system(lang_code)
-    numbers = get_language_numbers(lang_code, system)
+    numbers = get_listening_numbers(lang_code, system)
     return system, _playable_audio_numbers(lang_code, numbers)
 
 
@@ -2580,7 +2609,7 @@ def listen_quiz(lang_code):
         return redirect(url_for("listen_modes", lang_code=lang_code))
 
     try:
-        numbers = _session_numbers(lang_code)
+        numbers = _session_numbers(lang_code, listening=True)
     except ValueError:
         flash(get_text("flash_language_load_error"), "error")
         return redirect(url_for("mode_selection", lang_code=lang_code))
@@ -2824,9 +2853,10 @@ CHALLENGE_ANALYTICS_TITLE = "Challenge"
 def _challenge_listening_deck(lang_code):
     """(system, playable numbers) for a listening challenge in this language.
 
-    The default system's recorded numbers. Not _listening_deck(): that follows,
-    and writes, the session's numeral system, and a challenge must neither
-    depend on one player's settings nor change them.
+    The default system's recorded numbers, those beyond the drill deck
+    included. Not _listening_deck(): that follows, and writes, the session's
+    numeral system, and a challenge must neither depend on one player's
+    settings nor change them.
     """
     system = get_default_number_system(lang_code)
     if lang_code not in get_languages_with_audio_mode() or not _system_has_audio(
@@ -2834,7 +2864,7 @@ def _challenge_listening_deck(lang_code):
     ):
         return system, {}
     return system, _playable_audio_numbers(
-        lang_code, get_language_numbers(lang_code, system)
+        lang_code, get_listening_numbers(lang_code, system)
     )
 
 

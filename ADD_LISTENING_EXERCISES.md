@@ -15,7 +15,9 @@ Listening mode (`mode == "audio"`) is gated by two things:
 1. The `has_audio_mode: True` flag on the language's entry in `languages/config.py`.
 2. The MP3s that actually exist under `static/audio/<lang_code>/`.
 
-The route never trusts the deck blindly — it intersects the number deck with
+The route never trusts the deck blindly — it intersects the numbers Listening
+may play (`get_listening_numbers()` in `languages/listening.py`: the number deck,
+plus the numbers a language is recorded for beyond it) with
 `_available_audio_numbers()` (the MP3s actually present on disk), so a
 half-generated deck still works. It lists the directory once per process, so
 restart the dev server after generating clips. Both the index language cards and
@@ -25,8 +27,9 @@ surface the "New · Listening" sticker.
 Audio is synthesized with ElevenLabs' `eleven_turbo_v2_5` cloud model by the
 PEP-723 script `tools/generate_audio.py`. Synthesis happens in the cloud — no local
 model is downloaded, so an API key is required and each call uses ElevenLabs
-credits. Languages currently shipping audio (1000 MP3s each): **es, de, fr, ja,
-pt, sv, en, da**.
+credits. Languages currently shipping audio: **es, de, fr, en** (about 2,700 MP3s
+each: the deck and the numbers recorded beyond it, below) and **ja, pt, sv, da**
+(1,000 each, the deck).
 
 ## Prerequisites
 
@@ -78,6 +81,15 @@ the model accepts. Useful flags:
 | `--force` | Re-render everything |
 | `--only <n>` | Synthesize a single number |
 | `--limit <n>` | Cap the run (quick test batch) |
+| `--dry-run` | Count the missing clips and their characters; no API calls |
+| `--max-credits <n>` | Stop once the run has spent this many credits |
+
+Each clip costs credits. The script adds up what ElevenLabs reports per request
+(its `character-cost` response header) and prints the running total; in December
+2026 the turbo model cost about 1 credit per 10 characters, and the account
+dashboard matched the header. Run `--dry-run` first and pass `--max-credits` on a
+big run. A rate limit or server error is retried, and a clip is written under a
+temporary name first, so a run you stop leaves no half-written MP3 behind.
 
 Commit the generated MP3s — they are checked into the repo (the regeneration
 output path is gitignored, but the committed files ship with the app).
@@ -97,6 +109,31 @@ Set `'has_audio_mode': True` on the language's entry in `languages/config.py`:
 No `app.py` edits are needed — both the index language cards and
 `mode_selection()` consult `get_languages_with_audio_mode()`, and the route
 intersects the deck with the MP3s actually present.
+
+### 4. (Optional) Record Beyond the Deck
+
+A deck is 0-100 plus a random sample above it, so Listening on the deck alone
+repeats the same few hundred large numbers, none of them round. Spanish, German,
+French and English are recorded beyond it: every number from 101 to 999, round
+amounts at every magnitude (every 50 up to 10,000, every 500 up to 100,000, every
+5,000 up to a million, every 50,000 up to ten million) and an even scatter of
+irregular four- and five-digit numbers. To add a language:
+
+1. Add its code to `LISTENING_LANGUAGES` in `tools/generate_listening_numbers.py`
+   and run `uv run tools/generate_listening_numbers.py`. It writes
+   `languages/<code>/numbers_listening.json` from the language's
+   `number_to_<language>()`, so the language needs a `generate_numbers.py` that
+   reproduces its deck (the script aborts otherwise, and if two numbers would
+   sound the same).
+2. Run `uv run tools/generate_audio.py --lang <code> --dry-run`, then the real run
+   with a `--max-credits` cap. The spread is about 1,700 clips and 50,000
+   characters per language.
+
+Only Listening plays these numbers: number drills, worksheets and number
+challenges keep their deck. A Listening draw is band-balanced
+(`quiz_logic.band_balance_weights()`), so each magnitude band is asked as often
+as from the deck alone, and the recordings add variety rather than difficulty.
+`tests/test_listening.py` fails until every number in the file has its clip.
 
 ## How Listening Mode Works
 
@@ -122,6 +159,8 @@ intersects the deck with the MP3s actually present.
 
 - [ ] `VOICE_POOLS` entry added for the language code in `tools/generate_audio.py`
 - [ ] MP3s generated under `static/audio/<lang_code>/` and committed
+- [ ] If recorded beyond the deck: `numbers_listening.json` committed and every
+      number in it has its clip (`uv run pytest tests/test_listening.py`)
 - [ ] `has_audio_mode: True` set on the language's entry in `languages/config.py`
 - [ ] "New · Listening" sticker appears on the index card and mode-selection page
 - [ ] `/<lang_code>/listening` renders with the magnitude dial and the share builder
