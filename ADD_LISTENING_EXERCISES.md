@@ -79,7 +79,7 @@ the model accepts. Useful flags:
 |------|-------------|
 | (none) | Skips files that already exist |
 | `--force` | Re-render everything |
-| `--only <n>` | Synthesize a single number |
+| `--only <n> [<n> …]` | Synthesize only these numbers |
 | `--limit <n>` | Cap the run (quick test batch) |
 | `--dry-run` | Count the missing clips and their characters; no API calls |
 | `--max-credits <n>` | Stop once the run has spent this many credits |
@@ -88,7 +88,14 @@ Each clip costs credits. The script adds up what ElevenLabs reports per request
 (its `character-cost` response header) and prints the running total; in December
 2026 the turbo model cost about 1 credit per 10 characters, and the account
 dashboard matched the header. Run `--dry-run` first and pass `--max-credits` on a
-big run. A rate limit or server error is retried, and a clip is written under a
+big run.
+
+Then listen to them: `uv run tools/review_audio.py` opens a local page that
+plays each clip with its number and word, one keypress per verdict (J fine, F
+flag, or Auto to play clip after clip and only press F). "Suspicious first"
+brings forward clips that are long for their word, usually trailing silence or
+extra speech. It prints the command that re-records the flagged ones:
+`uv run tools/generate_audio.py --lang xx --force --only 355 1658`. A rate limit or server error is retried, and a clip is written under a
 temporary name first, so a run you stop leaves no half-written MP3 behind.
 
 Commit the generated MP3s — they are checked into the repo (the regeneration
@@ -166,6 +173,7 @@ as from the deck alone, and the recordings add variety rather than difficulty.
 - [ ] `/<lang_code>/listening` renders with the magnitude dial and the share builder
 - [ ] Listening quiz autoplays, accepts digit answers, and reveal/next works
 - [ ] A half-generated deck (only some MP3s present) still produces a valid quiz
+- [ ] Clips reviewed by ear (`uv run tools/review_audio.py`) and flagged ones re-recorded
 - [ ] Native speaker confirms the pronunciations are correct
 
 ## Questions?

@@ -32,6 +32,7 @@ Usage:
     uv run tools/generate_audio.py --max-credits 5000 # stop once 5000 credits are spent
     uv run tools/generate_audio.py --force            # re-render even if file exists
     uv run tools/generate_audio.py --only 42          # synthesize just one number
+    uv run tools/generate_audio.py --only 355 1658 --force   # re-record clips a review flagged
     uv run tools/generate_audio.py --limit 10         # cap the run for quick testing
 """
 
@@ -158,7 +159,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--only",
         type=int,
-        help="Synthesize only this single number (must exist in NUMBERS).",
+        nargs="+",
+        help="Synthesize only these numbers (each must be a listening number).",
     )
     parser.add_argument(
         "--limit",
@@ -232,10 +234,11 @@ def main() -> None:
     NUMBERS = get_listening_numbers(args.lang)
 
     if args.dry_run:
+        wanted = set(args.only) if args.only is not None else set(NUMBERS) - {0}
         todo = sorted(
             (n, text)
             for n, text in NUMBERS.items()
-            if n != 0 and (args.force or not (out_dir / f"{n}.mp3").exists())
+            if n in wanted and (args.force or not (out_dir / f"{n}.mp3").exists())
         )
         characters = sum(len(text) + 1 for _, text in todo)
         print(f"{args.lang}: {len(todo)} clips to record, {characters} characters")
@@ -256,10 +259,11 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if args.only is not None:
-        if args.only not in NUMBERS:
-            print(f"[err] {args.only} not in NUMBERS dictionary", file=sys.stderr)
+        unknown = [n for n in args.only if n not in NUMBERS]
+        if unknown:
+            print(f"[err] not listening numbers: {unknown}", file=sys.stderr)
             sys.exit(1)
-        items = [(args.only, NUMBERS[args.only])]
+        items = [(n, NUMBERS[n]) for n in dict.fromkeys(args.only)]
     else:
         # Every deck starts at 0, but Listening mode excludes zero by having no
         # 0.mp3 (see ADD_NUMBERS.md), so a full run must not create one.
