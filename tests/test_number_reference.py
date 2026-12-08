@@ -293,10 +293,18 @@ class TestAudio:
         assert buttons == on_disk
 
     def test_a_number_without_a_clip_has_no_button(self, client):
-        assert 500 not in _available_audio_numbers("es")
-        html = client.get("/es/numbers/1-1000").get_data(as_text=True)
+        """Portuguese is recorded for its deck only (Spanish has all of 1-1000)."""
+        assert 500 not in _available_audio_numbers("pt")
+        html = client.get("/pt/numbers/1-1000").get_data(as_text=True)
         assert 'data-n="500"' not in html
-        assert 'data-q="500">quinientos' in html
+        assert 'data-q="500">quinhentos' in html
+
+    def test_every_row_has_a_button_where_all_of_1_to_1000_is_recorded(self, client):
+        """tools/generate_listening_numbers.py records every three-digit number."""
+        html = client.get("/es/numbers/1-1000").get_data(as_text=True)
+        full_list = html[html.index('id="full-list"') :]
+        buttons = {int(n) for n in re.findall(r'data-n="(\d+)"', full_list)}
+        assert buttons == set(range(1, 1001))
 
     @pytest.mark.parametrize("code", NO_AUDIO_LANGUAGES)
     def test_no_audio_promised_without_clips(self, client, code):

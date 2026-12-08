@@ -79,10 +79,12 @@ def load_deck(code):
     return runpy.run_path(str(LANGUAGES / code / "numbers.py"))["NUMBERS"]
 
 
-def build(code):
-    """{number: word} for every number from 101 to 1000, or None.
+def trusted_generator(code):
+    """The language's generator, once it has reproduced every word of its deck.
 
-    Raises SystemExit if the generator has drifted from the committed deck.
+    None if the language has none. Raises SystemExit if it has drifted from the
+    committed deck, since its other forms can't be trusted then either.
+    tools/generate_listening_numbers.py trusts its forms on the same check.
     """
     generator = load_generator(code)
     if generator is None:
@@ -99,7 +101,19 @@ def build(code):
             f"{code}: the generator no longer reproduces its deck, so its other "
             f"forms can't be trusted either:\n  " + "\n  ".join(drifted[:10])
         )
+    return generator
 
+
+def build(code):
+    """{number: word} for every number from 101 to 1000, or None.
+
+    Raises SystemExit if the generator has drifted from the committed deck.
+    """
+    generator = trusted_generator(code)
+    if generator is None:
+        return None
+
+    deck = load_deck(code)
     forms = {
         number: generator(number)
         for number in range(REFERENCE_FIRST, REFERENCE_MAX + 1)

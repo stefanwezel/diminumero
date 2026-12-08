@@ -385,22 +385,29 @@ def _rng(purpose, seed):
     return random.Random(int.from_bytes(digest, "big"))
 
 
-def planned_numbers(ch, deck):
+def planned_numbers(ch, deck, weights=None):
     """A numbers challenge's round: the numbers it carries, or its seed's draw."""
     if ch.numbers:
         return list(ch.numbers)
-    return draw_numbers(deck, ch.seed, ch.mode)
+    return draw_numbers(deck, ch.seed, ch.mode, weights=weights)
 
 
-def draw_numbers(deck, seed, mode, count=QUESTIONS_PER_QUIZ):
+def draw_numbers(deck, seed, mode, count=QUESTIONS_PER_QUIZ, weights=None):
     """The challenge's numbers, in the order they are asked.
 
     A weighted draw without repeats from the sorted deck, at the mode's fixed
     magnitude level, so the same seed and deck always give the same round.
+    `weights` ({number: multiplier}, a missing number counting 1) is multiplied
+    in, as get_random_question() does with a deck's usage weights: Listening
+    passes its band balance, so a round from a deck with recordings beyond the
+    drill deck has the same mix of sizes as one without.
     """
     pool = sorted(deck)
     level = CHALLENGE_MAGNITUDE.get(mode, 1)
-    weights = [quiz_logic.magnitude_weight(num, level) for num in pool]
+    extra = weights or {}
+    weights = [
+        quiz_logic.magnitude_weight(num, level) * extra.get(num, 1.0) for num in pool
+    ]
     rng = _rng("numbers", seed)
     picked = []
     for _ in range(min(count, len(pool))):

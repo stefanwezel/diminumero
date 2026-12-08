@@ -3,6 +3,7 @@
 import random
 import secrets
 import time
+from collections import Counter
 
 # Seed random with high-resolution time and secrets
 random.seed(secrets.randbits(128) ^ int(time.time() * 1000000))
@@ -35,6 +36,35 @@ def spans_multiple_magnitudes(numbers_dict):
     has nothing to do and should not be shown.
     """
     return len({_get_magnitude_band(num) for num in numbers_dict}) > 1
+
+
+def band_balance_weights(numbers, core):
+    """{number: multiplier} that keeps each band of `numbers` as often asked as `core`.
+
+    The magnitude dial weighs every number on its own, so a band's share of the
+    questions grows with how many numbers it holds. Listening plays the deck
+    plus recordings beyond it (every three-digit number, against the deck's
+    200), and without this its default level would ask a three-digit number
+    nearly every other question instead of one in six. Scaling each number by
+    (core numbers in its band / all numbers in its band) gives every band the
+    total weight the core alone gives it, at every dial level: more numbers to
+    hear, the same mix of sizes. `core` is the part of `numbers` the drill deck
+    has. A band with no core numbers keeps its plain weight. Numbers whose
+    multiplier is 1 are left out, as get_random_question() reads a missing
+    number as 1.
+    """
+    counts = Counter(_get_magnitude_band(num) for num in numbers)
+    core_counts = Counter(_get_magnitude_band(num) for num in core)
+    factors = {
+        band: core_counts[band] / count
+        for band, count in counts.items()
+        if core_counts[band] and core_counts[band] != count
+    }
+    return {
+        num: factors[band]
+        for num in numbers
+        if (band := _get_magnitude_band(num)) in factors
+    }
 
 
 def magnitude_weight(num, magnitude_level):

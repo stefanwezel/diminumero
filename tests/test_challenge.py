@@ -86,6 +86,21 @@ def _decode(url):
     return challenge.Challenge.decode(_token(url), SECRET)
 
 
+def _expected_draw(deck, ch):
+    """The seeded round, worked out independently of the app's own plan.
+
+    A listening deck has recordings beyond the drill deck, and its draw is
+    balanced so each magnitude band comes up as often as from the deck alone.
+    """
+    weights = None
+    if ch.mode == "audio":
+        drill_deck = get_language_numbers(ch.lang)
+        weights = quiz_logic.band_balance_weights(
+            deck, [n for n in deck if n in drill_deck]
+        )
+    return challenge.draw_numbers(deck, ch.seed, ch.mode, weights=weights)
+
+
 def _play(client, answer_right=None):
     """Answer every question of the running challenge; return the result URL.
 
@@ -411,9 +426,7 @@ class TestDeterminism:
             from app import _challenge_deck
 
             _, deck = _challenge_deck(expected)
-        assert deck_numbers == challenge.draw_numbers(
-            deck, expected.seed, expected.mode
-        )
+        assert deck_numbers == _expected_draw(deck, expected)
 
 
 class TestCreate:
@@ -960,9 +973,7 @@ class TestFlow:
         """Skipping must not walk past the planned numbers to the random draw."""
         url = _create(client, kind=kind, difficulty=difficulty)
         client.post(f"/challenge/{_token(url)}/start")
-        planned = challenge.draw_numbers(
-            *self._deck_and_seed(client, url), _decode(url).mode
-        )
+        planned = _expected_draw(self._deck_and_seed(client, url)[0], _decode(url))
         for _ in range(QUESTIONS_PER_QUIZ + 2):
             client.get(path)
             with client.session_transaction() as sess:
