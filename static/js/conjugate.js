@@ -130,7 +130,8 @@
                 '--progress-color', 'hsl(' + (Math.round(1200 * score) / 10) + ', 70%, 42%)'
             );
             wrap.setAttribute(
-                'aria-label', pct + '% correct (' + correct + '/' + practiced + ')'
+                'aria-label',
+                pct + '% correct recently (' + correct + '/' + practiced + ' all time)'
             );
             circle('cards-progress-bar').setAttribute('stroke-dasharray', pct + ' 100');
             text.textContent = pct + '%';
@@ -199,6 +200,9 @@
         const section = document.querySelector('.cards-list-section');
         const empty = document.getElementById('conjugate-empty');
         if (empty) empty.remove();
+        // The page came with its sort hidden, there being nothing to sort.
+        const sort = document.querySelector('.conjugate-sort');
+        if (sort) sort.hidden = false;
         list = document.createElement('ul');
         list.className = 'cards-list conjugate-list';
         list.id = 'conjugate-list';

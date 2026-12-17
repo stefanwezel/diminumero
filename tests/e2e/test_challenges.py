@@ -123,7 +123,9 @@ def test_the_link_is_sent_with_one_button_share_on_a_phone_copy_elsewhere(people
     page.wait_for_function("window.sharedWith !== undefined")
     assert page.evaluate("window.sharedWith.url") == link
 
-    # Closing the sheet does nothing; a sheet that can't open copies instead.
+    # Closing the sheet does nothing. A sheet that can't open hands over to
+    # Copy link, with the keyboard on it: the copy tried on the way may be
+    # refused (the tap went to the sheet), so a button to press must be left.
     # (In a function body: an expression that is a function, evaluate calls.)
     page.evaluate(
         "() => { navigator.share = () =>"
@@ -131,12 +133,19 @@ def test_the_link_is_sent_with_one_button_share_on_a_phone_copy_elsewhere(people
     )
     share.click()
     expect(share).to_have_text("Share")
+    expect(share).to_be_visible()
     page.evaluate(
         "() => { navigator.share = () =>"
         " Promise.reject(new DOMException('', 'NotAllowedError')); }"
     )
     share.click()
-    expect(share).to_have_text("Copied!")
+    copy = page.locator("#challenge-share-copy")
+    expect(copy).to_be_visible()
+    expect(copy).to_be_focused()
+    expect(share).to_be_hidden()
+    page.evaluate("navigator.clipboard.writeText('')")
+    copy.click()
+    expect(copy).to_have_text("Copied!")
     assert page.evaluate("navigator.clipboard.readText()") == link
 
     computer = people()
@@ -150,6 +159,11 @@ def test_the_link_is_sent_with_one_button_share_on_a_phone_copy_elsewhere(people
     copy.click()
     expect(copy).to_have_text("Copied!")
     assert page.evaluate("window.sharedWith === undefined")
+    # A second tap while it says so: the label still comes back, and stays.
+    # (Polling alone could catch it between the two taps' timers.)
+    copy.click()
+    page.wait_for_timeout(1800)
+    expect(copy).to_have_text("Copy link")
 
 
 def test_the_form_remembers_its_settings_and_share_puts_the_link_first(people):

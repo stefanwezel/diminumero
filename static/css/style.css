@@ -4432,6 +4432,10 @@ html {
     justify-content: flex-end;
     margin: 0 0 12px;
 }
+/* Hidden until there are verbs to sort (.cards-sort's flex would show it). */
+.conjugate-sort[hidden] {
+    display: none;
+}
 
 /* ===== Cards <-> conjugation sync ===== */
 .cards-verb-badge {

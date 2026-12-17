@@ -270,8 +270,12 @@
             <script type="application/json" id="conjugate-stats-data">{{ dashboard.data_json|safe }}</script>
         </details>
         {% endif %}
+        {% endif %}
 
-        <div class="cards-sort conjugate-sort">
+        {# Rendered with no verbs too, hidden, for conjugate.js to show when
+           the first verbs are added in place: the list they go into is sorted
+           by this from then on, as after a reload. #}
+        <div class="cards-sort conjugate-sort"{% if not verbs %} hidden{% endif %}>
             <label class="cards-sort-label" for="cards-sort-select">
                 {{ get_text('cards_sort_label') }}
             </label>
@@ -285,6 +289,7 @@
             </select>
         </div>
 
+        {% if verbs %}
         <ul class="cards-list conjugate-list" id="conjugate-list" data-cards-list>
             {% for verb in verbs %}
             <li class="cards-list-item conjugate-list-item" data-verb-id="{{ verb.id }}"

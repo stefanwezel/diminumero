@@ -47,7 +47,12 @@ def test_add_verbs_and_drill_them_with_live_feedback(me):
     me.login()
     page = me.page
     page.goto("/es/conjugate")
+    # A sort chosen on an earlier visit, with nothing to sort yet.
+    page.evaluate("localStorage.setItem('diminumero:verb_sort', 'score_asc')")
+    page.reload()
     expect(page.locator("#conjugate-empty")).to_be_visible()
+    sort = page.locator("#cards-sort-select")
+    expect(sort).to_be_hidden()
 
     # Autocomplete suggests from the pool; arrow keys and Enter pick one.
     field = page.locator("#conjugate-verb-input")
@@ -60,6 +65,9 @@ def test_add_verbs_and_drill_them_with_live_feedback(me):
     page.locator("#conjugate-add-btn").click()
     expect(page.locator("#conjugate-list")).to_contain_text("hablar")
     expect(page.locator("#conjugate-count")).to_have_text("(1)")
+    # The first verb brings the sort, as it was left, without a reload.
+    expect(sort).to_be_visible()
+    expect(sort).to_have_value("score_asc")
     # An owned verb is no longer suggested.
     field.press_sequentially("habl")
     expect(suggestions.filter(has_text=re.compile(r"^hablar$"))).to_have_count(0)

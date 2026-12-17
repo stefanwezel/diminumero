@@ -6,14 +6,16 @@ browser side of the same paths is tests/e2e/test_conjugation.py; the German,
 Italian and English sections are in their own files.
 """
 
+import importlib.util
 import json
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
-from app import _build_conjugation_hint, app as flask_app
+from app import _build_conjugation_hint, _conj_category, app as flask_app
 from languages.es import conjugations as es_conjugations
 from models import ConjugationStat, VerbCard, db
 
@@ -373,6 +375,32 @@ def test_a_tense_is_scored_on_recent_attempts_like_a_verb(client):
         assert row.recent_results == "1" * 9 + "0" and row.score == 0.9
         assert (row.times_practiced, row.times_correct) == (41, 10)
         assert row.last_practiced_at is not None
+
+
+def test_the_window_backfill_keeps_every_tense_in_its_category():
+    """The migration that gave tenses a window wrote one from the lifetime
+    counts. Rounded to tenths alone, 49/100 would have gone from weak to needs
+    work and 15/20 from needs work to strong (and off the insights)."""
+    path = (
+        Path(__file__).resolve().parent.parent
+        / "migrations/versions/aca09ff54c78_conjugation_stat_window_and_spacing.py"
+    )
+    spec = importlib.util.spec_from_file_location("window_migration", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    assert migration.backfill_window(100, 49) == "1" * 4 + "0" * 6
+    assert migration.backfill_window(20, 15) == "1" * 7 + "0" * 3
+    assert migration.backfill_window(7, 3) == "111" + "0" * 4  # exact below ten
+    for practiced in range(1, 201):
+        for correct in range(practiced + 1):
+            window = migration.backfill_window(practiced, correct)
+            ratio = correct / practiced
+            assert len(window) == min(10, practiced)
+            assert set(window) <= {"0", "1"}
+            score = window.count("1") / len(window)
+            assert _conj_category(score) == _conj_category(ratio), (practiced, correct)
+            assert abs(score - ratio) <= 0.1 + 1e-9, (practiced, correct)
 
 
 class TestPrioritizedTenseAndPerson:

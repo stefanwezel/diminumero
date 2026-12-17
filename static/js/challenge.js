@@ -341,17 +341,28 @@
     url.addEventListener('focus', function () { url.select(); });
 
     var copiedLabel = (copyBtn && copyBtn.getAttribute('data-i18n-copied')) || 'Copied!';
+    // The label "Copied!" goes back to, read once: read at each tap, a second
+    // tap within the 1.6 s would take "Copied!" for the label and leave it.
+    var copyLabel = copyBtn
+        ? (copyBtn.getAttribute('data-i18n-copy') || copyBtn.textContent.trim())
+        : '';
+    var copiedTimer = null;
 
-    // Copies the link, and says so on the button that was pressed.
-    function copyLink(button) {
-        var label = button.textContent;
+    // Copies the link and says so on Copy link. Says nothing when the browser
+    // refuses (execCommand answers false then rather than throwing): the link
+    // is selected in its field, and Copy link is there to press.
+    function copyLink() {
+        if (!copyBtn) return;
         var done = function () {
-            button.textContent = copiedLabel;
-            setTimeout(function () { button.textContent = label; }, 1600);
+            copyBtn.textContent = copiedLabel;
+            clearTimeout(copiedTimer);
+            copiedTimer = setTimeout(function () { copyBtn.textContent = copyLabel; }, 1600);
         };
         var fallback = function () {
             url.select();
-            try { document.execCommand('copy'); done(); } catch (e) { /* noop */ }
+            var copied = false;
+            try { copied = document.execCommand('copy'); } catch (e) { /* refused */ }
+            if (copied) done();
         };
         if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(url.value).then(done, fallback);
@@ -368,19 +379,25 @@
     // what is left when the sheet can't open.
     var phone = !!(navigator.share && window.matchMedia &&
         window.matchMedia('(pointer: coarse)').matches);
-    if (shareBtn && phone) {
+    if (copyBtn) copyBtn.addEventListener('click', copyLink);
+    if (shareBtn && copyBtn && phone) {
         shareBtn.hidden = false;
-        if (copyBtn) copyBtn.hidden = true;
+        copyBtn.hidden = true;
         shareBtn.addEventListener('click', function () {
             navigator.share({ title: 'diminumero', text: text, url: url.value })
                 .catch(function (err) {
-                    // Closing the sheet is the person's answer; anything else
-                    // means it couldn't open, so the link is copied instead.
-                    if (!err || err.name !== 'AbortError') copyLink(shareBtn);
+                    // Closing the sheet is the person's answer. Anything else
+                    // means it can't open here, so Copy link takes its place,
+                    // with the keyboard on it. The copy tried on the way may
+                    // be refused, since the tap that would allow it went to
+                    // the sheet, so it can't be all that happens.
+                    if (err && err.name === 'AbortError') return;
+                    shareBtn.hidden = true;
+                    copyBtn.hidden = false;
+                    copyBtn.focus();
+                    copyLink();
                 });
         });
-    } else if (copyBtn) {
-        copyBtn.addEventListener('click', function () { copyLink(copyBtn); });
     }
 
     // Arrived by pressing Share: the link is what they came for. Put focus on

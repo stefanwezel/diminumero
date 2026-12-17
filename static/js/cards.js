@@ -134,7 +134,8 @@
             wrap.style.setProperty('--progress-color', 'hsl(' + hue + ', 70%, 42%)');
             wrap.setAttribute(
                 'aria-label',
-                pct + '% correct (' + (card.times_correct || 0) + '/' + (card.times_practiced || 0) + ')'
+                pct + '% correct recently (' + (card.times_correct || 0) + '/' +
+                    (card.times_practiced || 0) + ' all time)'
             );
             const bar = document.createElementNS(svgNS, 'circle');
             bar.setAttribute('class', 'cards-progress-bar');
