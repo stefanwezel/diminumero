@@ -1,7 +1,9 @@
 /**
- * Client-side sort for the /cards list. Persists the chosen option in
- * localStorage and re-applies on every load (including bfcache restores),
- * mirroring how cards_practice_prefs.js keeps the radio selections sticky.
+ * Client-side sort for the /cards list and the /<lang>/conjugate verb list.
+ * Persists the chosen option in localStorage and re-applies on every load
+ * (including bfcache restores), mirroring how cards_practice_prefs.js keeps
+ * the radio selections sticky. Each page keeps its own choice: the select's
+ * `data-sort-store` names the key (the cards page's is the default).
  *
  * Unpracticed cards have no score; for "score lowest first" they are
  * treated as 0 (weakest first) to match the prioritized sampling strategy
@@ -10,12 +12,12 @@
 (function () {
     'use strict';
 
-    var KEY = 'diminumero:card_sort';
     var DEFAULT_SORT = 'created_desc';
     var ALLOWED = ['created_desc', 'times_practiced_desc', 'score_asc'];
 
     var select = document.getElementById('cards-sort-select');
     if (!select) return;
+    var KEY = select.getAttribute('data-sort-store') || 'diminumero:card_sort';
 
     function readStored() {
         try {
@@ -96,8 +98,8 @@
         applySort();
     });
 
-    // cards.js calls this after creating a new card so the new <li> moves
-    // into the right position under the active sort instead of always
-    // staying at the top.
+    // cards.js and conjugate.js call this after adding a card or verb so the
+    // new <li> moves into the right position under the active sort instead
+    // of always staying at the top.
     window.diminumeroCardsApplySort = applySort;
 })();

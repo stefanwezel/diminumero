@@ -9,6 +9,7 @@ Italian and English sections are in their own files.
 import json
 import re
 import unicodedata
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -132,6 +133,19 @@ def test_starting_a_round(client):
     assert response.location.endswith("/es/conjugate/practice")
     assert state(client)["tenses"] == [PRESENT]
     assert 4 not in state(client)["persons"]  # vosotros is opt-in
+    # After a reveal, retyping the answer is the default, as with cards; the
+    # page offers the click instead, and above its list, the cards' sorting.
+    assert state(client)["reveal_mode"] == "type"
+    page = client.get("/es/conjugate").get_data(as_text=True)
+    for text in (
+        'type="radio" name="reveal_mode" value="type" checked',
+        'type="radio" name="reveal_mode" value="click"',
+        'data-sort-store="diminumero:verb_sort"',
+        'value="score_asc"',
+    ):
+        assert text in page, text
+    start(client, reveal_mode="click")
+    assert state(client)["reveal_mode"] == "click"
     start(client, include_vosotros="1")
     assert 4 in state(client)["persons"]
     # A recap names verbs, and only one's own count.
@@ -258,15 +272,28 @@ def test_insights_after_practice_and_a_recap_from_them(client):
         "Needs work",
         'name="verb_ids"',
         'name="persons"',
+        # Under the matrix, each tense and pronoun by name with its ring.
+        "By tense",
+        "By pronoun",
     ):
         assert text in page, text
     # The matrix is drawn for the default selection, but its data carries every
     # tense, so the page can redraw it for any other.
     blob = re.search(r'id="conjugate-stats-data">(.*?)</script>', page, re.S)[1]
     data = json.loads(blob)
-    tally = {t["key"]: t["practiced"] for t in data["tenses"]}
+    tally = {t["key"]: t["times_practiced"] for t in data["tenses"]}
     assert tally["indicativo/futuro"] == 1 and tally[PRESENT] == 0
+    futuro = next(t for t in data["tenses"] if t["key"] == "indicativo/futuro")
+    assert (futuro["label"], futuro["sublabel"], futuro["score"]) == (
+        "Futuro",
+        "Future",
+        0.0,
+    )
     assert len(data["verbs"]) == 1 and any(p["optional"] for p in data["persons"])
+    # Drawn for the default selection: the present only, never practised.
+    tenses = re.search(r'id="conjugate-scores-tenses">(.*?)</ul>', page, re.S)[1]
+    assert "Presente" in tenses and "Futuro" not in tenses
+    assert "No practice attempts yet" in tenses
 
     # A recap button practises exactly that verb, tense and person.
     client.post(
@@ -284,3 +311,155 @@ def test_insights_after_practice_and_a_recap_from_them(client):
         [person],
         [tense],
     )
+
+
+FUTURE = "indicativo/futuro"
+PERSONS = [0, 1, 2, 3, 5]  # vosotros is opt-in
+
+
+def tally(tense, person, recent, practiced=None, correct=None, days=None):
+    """One of the user's (tense, person) rows: `recent` is its window."""
+    with flask_app.app_context():
+        row = ConjugationStat(
+            user_sub=SAMPLE_USER["sub"],
+            lang="es",
+            tense_key=tense,
+            person_index=person,
+            times_practiced=len(recent) if practiced is None else practiced,
+            times_correct=recent.count("1") if correct is None else correct,
+            recent_results=recent,
+        )
+        if days is not None:
+            row.last_practiced_at = datetime.now(timezone.utc) - timedelta(days=days)
+        db.session.add(row)
+        db.session.commit()
+
+
+def insights(client):
+    page = client.get("/es/conjugate").get_data(as_text=True)
+    blob = re.search(r'id="conjugate-stats-data">(.*?)</script>', page, re.S)[1]
+    return json.loads(blob)
+
+
+def test_a_tense_is_scored_on_recent_attempts_like_a_verb(client):
+    """Thirty early misses don't keep a tense weak once it is answered right,
+    just as they wouldn't a card or a verb: the matrix's three rows (and the
+    prioritized drill) all go by the last ten answers."""
+    verb_id = add_verb(SAMPLE_USER["sub"], "comer")
+    login(client)
+    for person in PERSONS:
+        tally(FUTURE, person, "1" * 10, practiced=40, correct=10)
+        tally(PRESENT, person, "0" * 10, practiced=10, correct=0)
+    with flask_app.app_context():
+        verb = db.session.get(VerbCard, verb_id)
+        verb.times_practiced, verb.recent_results = 100, "1" * 10
+        db.session.commit()
+
+    scores = {t["key"]: t["score"] for t in insights(client)["tenses"]}
+    assert scores[FUTURE] == 1.0  # not the lifetime 25%
+    assert scores[PRESENT] == 0.0
+    persons = {p["index"]: p for p in insights(client)["persons"]}
+    assert persons[0]["score"] == 0.5 and persons[0]["times_practiced"] == 50
+    assert persons[4]["score"] is None  # vosotros was never asked
+
+    # A miss goes into the window, which keeps ten answers.
+    start(client, tense=FUTURE)
+    _, tense, person = current(client)
+    client.post("/es/conjugate/practice", data={"answer": "zzzwrong"})
+    with flask_app.app_context():
+        row = ConjugationStat.query.filter_by(
+            tense_key=tense, person_index=person
+        ).one()
+        assert row.recent_results == "1" * 9 + "0" and row.score == 0.9
+        assert (row.times_practiced, row.times_correct) == (41, 10)
+        assert row.last_practiced_at is not None
+
+
+class TestPrioritizedTenseAndPerson:
+    """The prioritized drill picks a verb by the verb's score, and then which
+    tense and person to ask it in by that cell's tally across all verbs. Until
+    it did, "Prioritize" leaned on weak verbs only, and a weak tense came up
+    no more often than a mastered one.
+
+    These draw whole rounds through the real session state, as the card
+    sampler's deck-scale tests do, with five equally known verbs, so whatever
+    separates the tenses is the cell weighting.
+    """
+
+    VERBS = ("comer", "hablar", "vivir", "beber", "vender")
+
+    def _verbs(self):
+        with flask_app.app_context():
+            for infinitive in self.VERBS:
+                verb = VerbCard(user_sub=SAMPLE_USER["sub"], infinitive=infinitive)
+                verb.times_practiced, verb.recent_results = 20, "1" * 7 + "0" * 3
+                db.session.add(verb)
+            db.session.commit()
+
+    @staticmethod
+    def _shares(tenses, sampling_mode="prioritized", rounds=40, count=10):
+        """Each tense's share of the questions asked over `rounds` rounds."""
+        from flask import session as flask_session
+
+        from app import _conj_asked_key, _load_next_conjugation
+
+        asked_by_tense = {tense: 0 for tense in tenses}
+        for _ in range(rounds):
+            state = {
+                "lang": "es",
+                "tenses": tenses,
+                "persons": PERSONS,
+                "verb_ids": [],
+                "sampling_mode": sampling_mode,
+                "asked": [],
+            }
+            for _ in range(count):
+                with flask_app.test_request_context():
+                    flask_session["user"] = SAMPLE_USER
+                    question = _load_next_conjugation(state)
+                assert question is not None
+                asked_by_tense[question["tense_key"]] += 1
+                state["asked"].append(
+                    _conj_asked_key(
+                        tenses,
+                        question["verb_id"],
+                        question["tense_key"],
+                        question["person_index"],
+                    )
+                )
+        total = sum(asked_by_tense.values())
+        return {tense: n / total for tense, n in asked_by_tense.items()}
+
+    def test_a_weak_tense_is_asked_more_than_a_mastered_one(self):
+        self._verbs()
+        for person in PERSONS:
+            tally(PRESENT, person, "1" * 10, practiced=60, days=0)
+            tally(FUTURE, person, "0" * 3 + "1" * 2, days=0)
+        shares = self._shares([PRESENT, FUTURE])
+        # Each future cell weighs (0.6^2 + 1/36 + 0.05), ~0.44, a present one
+        # ~0.05: about nine questions in ten.
+        assert shares[FUTURE] > 0.8, shares
+        # Random still asks both alike.
+        shares = self._shares([PRESENT, FUTURE], sampling_mode="random")
+        assert 0.35 < shares[FUTURE] < 0.65, shares
+
+    def test_a_tense_never_asked_comes_first(self):
+        """No row at all weighs most: no score, no attempts. Rows written on
+        the very first answer would otherwise make a new tense the last to be
+        practised in a deck that is going well."""
+        self._verbs()
+        for person in PERSONS:
+            tally(PRESENT, person, "1" * 8 + "0" * 2, practiced=60, days=0)
+        shares = self._shares([PRESENT, FUTURE])
+        assert shares[FUTURE] > 0.85, shares
+
+    def test_a_tense_unseen_for_a_fortnight_outranks_one_seen_today(self):
+        """Two mastered tenses: spacing decides which one returns, as it does
+        for cards."""
+        self._verbs()
+        for person in PERSONS:
+            tally(PRESENT, person, "1" * 10, practiced=60, days=0)
+            tally(FUTURE, person, "1" * 10, practiced=60, days=14)
+        shares = self._shares([PRESENT, FUTURE])
+        # Spacing is capped at 4x: about four questions in five.
+        assert shares[FUTURE] > 0.65, shares

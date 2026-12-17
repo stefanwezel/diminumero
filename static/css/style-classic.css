@@ -3888,6 +3888,26 @@ html {
     }
 }
 
+/* Each selected tense and pronoun with its score ring, under the insights
+   matrix: the cards dashboard's lists, two of them (a third would repeat the
+   verb list, which sorts by score). */
+.conjugate-scores {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 20px;
+}
+@media (max-width: 800px) {
+    .conjugate-scores {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* The verb list's sort, right-aligned above it (on /cards it sits in the
+   practice form instead). */
+.conjugate-sort {
+    justify-content: flex-end;
+    margin: 0 0 12px;
+}
+
 /* ===== Cards <-> conjugation sync ===== */
 .cards-verb-badge {
     display: inline-block;
