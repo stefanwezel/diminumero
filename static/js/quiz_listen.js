@@ -107,6 +107,24 @@
     // that entered it says (data-listen-back); otherwise the overview.
     var backUrl = null;
 
+    // The drill comes in by fetch rather than as a page load, so count.js
+    // never sees it, and the usage report would take Listening for its setup
+    // screen's poor cousin. Count it here, once per entry (the questions after
+    // it stay on its path), at its own path with the UI language, as every
+    // page is counted (base.html), and with its own title. No referrer: the
+    // page before it is this site's, and a challenge page's address names its
+    // players. A function, so count.js can't fall back to document.referrer.
+    function countPageview(path, doc) {
+        var gc = window.goatcounter;
+        if (!gc || typeof gc.count !== 'function') return;
+        if (typeof gc.with_language === 'function') path = gc.with_language(path);
+        gc.count({
+            path: path,
+            title: doc.title || 'diminumero',
+            referrer: function () { return ''; },
+        });
+    }
+
     function swapFrom(html, url) {
         var doc = new DOMParser().parseFromString(html, 'text/html');
         // Anything that isn't a listening-quiz page (e.g. the results page) is a
@@ -152,6 +170,7 @@
                         history.replaceState(null, '', overviewUrl);
                     }
                     history.pushState({ listen: true }, '', url);
+                    countPageview(newPath, doc);
                 }
             } catch (e) {}
         }

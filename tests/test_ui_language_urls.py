@@ -12,6 +12,8 @@ mistake in one language version is invisible to anyone browsing with a session.
 
 import json
 import re
+import shutil
+import subprocess
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -173,6 +175,49 @@ class TestLeavingEverythingElseAlone:
         response = client.get("/es/learn?hl=de")
         assert "Set-Cookie" in response.headers
         assert response.headers["Cache-Control"].startswith("private")
+
+
+class TestAnalyticsSeesTheLanguage:
+    """GoatCounter is told which UI language a page was shown in, as ?hl= on the
+    counted path: the session's language is invisible in /es/quiz/advanced."""
+
+    @staticmethod
+    def settings(html):
+        return re.search(
+            r"<script>\s*(window\.goatcounter = \{.*?\};)\s*</script>", html, re.S
+        ).group(1)
+
+    def test_an_english_page_is_counted_at_its_own_path(self, client):
+        html = client.get("/es/numbers?mode=advanced").get_data(as_text=True)
+        assert "path:" not in self.settings(html)
+
+    @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+    def test_another_language_is_added_to_the_counted_path(self, client):
+        client.get("/?hl=de")
+        html = client.get("/es/numbers?mode=advanced").get_data(as_text=True)
+        program = (
+            "var window = {};\n"
+            + self.settings(html)
+            + "\nvar f = window.goatcounter.path;\n"
+            "console.log(JSON.stringify(["
+            "f('/es/quiz/advanced'), f('/es/learn?hl=de'), f('/?x=1')]));"
+        )
+        result = subprocess.run(
+            ["node", "-e", program], capture_output=True, text=True, check=True
+        )
+        # A canonical path that names its language already keeps it.
+        assert json.loads(result.stdout) == [
+            "/es/quiz/advanced?hl=de",
+            "/es/learn?hl=de",
+            "/?x=1&hl=de",
+        ]
+
+    def test_a_challenge_page_keeps_its_fixed_path(self, client):
+        client.get("/?hl=uk")
+        html = client.get("/challenge/not-a-token").get_data(as_text=True)
+        settings = self.settings(html)
+        assert 'path: "/challenge/link?hl=uk"' in settings
+        assert 'title: "Challenge"' in settings
 
 
 class TestWhichVersionsExist:

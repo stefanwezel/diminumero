@@ -81,11 +81,31 @@
        doesn't report it as the referrer. count.js hands the callback
        document.referrer and sends back whatever it returns, so every other
        referrer must be returned unchanged, including another site's page that
-       happens to have /challenge/ in its path, and one that isn't a URL. #}
+       happens to have /challenge/ in its path, and one that isn't a URL.
+
+       The counted path also says which UI language the page was shown in, as
+       ?hl=, the way a translated page's own address does: the UI language
+       lives in the session, so /es/quiz/advanced looks the same in every
+       language otherwise. count.js hands the path callback the page's
+       canonical path; one that already names a language keeps it. English
+       pages have no ?hl=, like their addresses. tools/goatcounter_report.py
+       reads it. #}
+    {% set analytics_hl = ui_language if ui_language and ui_language != 'en' else '' %}
     <script>
     window.goatcounter = {
-        {% if analytics_path %}path: {{ analytics_path|tojson }},
-        title: {{ analytics_title|default('diminumero')|tojson }},{% endif %}
+        // Not a count.js setting: the UI language added to a path, for this
+        // page's own count below and for a page that counts a view itself
+        // (quiz_listen.js, which swaps the drill in without a page load).
+        with_language: function (path) {
+            {% if analytics_hl %}if (!/[?&]hl=/.test(path)) {
+                path += (path.indexOf('?') < 0 ? '?' : '&') + 'hl=' + {{ analytics_hl|tojson }};
+            }
+            {% endif %}return path;
+        },
+        {% if analytics_path %}path: {{ (analytics_path ~ ('?hl=' ~ analytics_hl if analytics_hl else ''))|tojson }},
+        title: {{ analytics_title|default('diminumero')|tojson }},{% elif analytics_hl %}path: function (path) {
+            return window.goatcounter.with_language(path);
+        },{% endif %}
         referrer: function (referrer) {
             try {
                 var url = new URL(referrer);
