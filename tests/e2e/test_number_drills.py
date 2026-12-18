@@ -206,6 +206,35 @@ def test_listening_round_plays_each_clip_and_keeps_one_history_entry(page):
     expect(page).to_have_url(re.compile(r"/es/listening$"))
 
 
+def test_a_listening_round_is_counted_though_it_never_loads_a_page(page):
+    """quiz_listen.js swaps the drill in, so count.js never sees it load."""
+    page.goto("/es/listening?hl=de")
+    # count.js is blocked here; stand in for its count().
+    page.evaluate(
+        "() => { window.counted = [];"
+        " window.goatcounter.count = function (v) { window.counted.push("
+        "{path: v.path, title: v.title, referrer: v.referrer('https://x/')}); }; }"
+    )
+    page.locator("form[data-listen-pjax] button[type=submit]").click()
+    audio = page.locator("#audio-el")
+    expect(audio).to_be_attached()
+    expect(page).to_have_url(re.compile(r"/es/listen$"))
+    assert page.evaluate("window.counted") == [
+        {
+            "path": "/es/listen?hl=de",
+            "title": "Hör & Tipp - Spanische Zahlen Quiz | diminumero",
+            "referrer": "",
+        }
+    ]
+
+    # The questions after the first stay on its path: nothing more to count.
+    number = re.search(r"/(\d+)\.mp3", audio.get_attribute("src")).group(1)
+    page.keyboard.type(number)
+    page.keyboard.press("Enter")
+    expect(page.locator(".score-display")).to_contain_text("1 / 1")
+    assert len(page.evaluate("window.counted")) == 1
+
+
 def test_sharing_a_quiz_is_a_challenge_and_old_links_still_work(people):
     teacher = people()
     page = teacher.page

@@ -135,8 +135,11 @@ class ConjugationStat(db.Model):
 
     `VerbCard` already scores each verb; this table adds the other two
     dimensions so the /conjugate dashboard can show which tenses and which
-    pronouns a user should practice. One row per (user_sub, lang, tense_key,
-    person_index); only lifetime counters are kept (accuracy = correct/practiced).
+    pronouns a user should practice, and the prioritized drill can ask them
+    more often. One row per (user_sub, lang, tense_key, person_index), across
+    every verb. Scored like `Card`: lifetime counters, plus the 10-attempt
+    `recent_results` window that `score` reads, so a tense learnt late stops
+    counting as weak, and `last_practiced_at` for the sampler's spacing.
     """
 
     __tablename__ = "conjugation_stats"
@@ -155,16 +158,29 @@ class ConjugationStat(db.Model):
         db.Integer, nullable=False, default=0, server_default="0"
     )
     times_correct = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    recent_results = db.Column(
+        db.String(SCORE_WINDOW_SIZE),
+        nullable=False,
+        default="",
+        server_default="",
+    )
     created_at = db.Column(db.DateTime, nullable=False, default=_utcnow)
     updated_at = db.Column(
         db.DateTime, nullable=False, default=_utcnow, onupdate=_utcnow
     )
+    last_practiced_at = db.Column(db.DateTime, nullable=True)
 
     @property
     def score(self) -> float | None:
-        if not self.times_practiced:
+        history = self.recent_results or ""
+        if not history:
             return None
-        return self.times_correct / self.times_practiced
+        return history.count("1") / len(history)
+
+    def record_attempt(self, correct: bool) -> None:
+        history = (self.recent_results or "") + ("1" if correct else "0")
+        self.recent_results = history[-SCORE_WINDOW_SIZE:]
+        self.last_practiced_at = _utcnow()
 
 
 class DeckShare(db.Model):

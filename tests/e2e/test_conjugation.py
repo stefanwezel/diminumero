@@ -6,6 +6,7 @@ challenge lets a friend with no account play the creator's verbs.
 """
 
 import re
+from datetime import datetime, timedelta, timezone
 
 from playwright.sync_api import expect
 
@@ -18,6 +19,7 @@ from .conftest import E2E_USER, OTHER_USER
 from .helpers import eventually
 
 PRESENT = "indicativo/presente"
+FUTURE = "indicativo/futuro"
 PERSONS = {person_label("es", i): i for i in range(6)}
 
 
@@ -45,7 +47,12 @@ def test_add_verbs_and_drill_them_with_live_feedback(me):
     me.login()
     page = me.page
     page.goto("/es/conjugate")
+    # A sort chosen on an earlier visit, with nothing to sort yet.
+    page.evaluate("localStorage.setItem('diminumero:verb_sort', 'score_asc')")
+    page.reload()
     expect(page.locator("#conjugate-empty")).to_be_visible()
+    sort = page.locator("#cards-sort-select")
+    expect(sort).to_be_hidden()
 
     # Autocomplete suggests from the pool; arrow keys and Enter pick one.
     field = page.locator("#conjugate-verb-input")
@@ -58,6 +65,9 @@ def test_add_verbs_and_drill_them_with_live_feedback(me):
     page.locator("#conjugate-add-btn").click()
     expect(page.locator("#conjugate-list")).to_contain_text("hablar")
     expect(page.locator("#conjugate-count")).to_have_text("(1)")
+    # The first verb brings the sort, as it was left, without a reload.
+    expect(sort).to_be_visible()
+    expect(sort).to_have_value("score_asc")
     # An owned verb is no longer suggested.
     field.press_sequentially("habl")
     expect(suggestions.filter(has_text=re.compile(r"^hablar$"))).to_have_count(0)
@@ -132,6 +142,88 @@ def test_add_verbs_and_drill_them_with_live_feedback(me):
     row.locator("button[type=submit]").click()
     expect(row).to_have_count(0)
     expect(page.locator("#conjugate-count")).to_have_text("(1)")
+
+
+def test_the_insights_name_each_tense_and_the_verb_list_sorts(me):
+    """What the cards page has, on the verbs page: each tense and pronoun by
+    name with its ring, a recap that takes its round from the form, and a
+    list that sorts by score and remembers it."""
+    now = datetime.now(timezone.utc)
+    with flask_app.app_context():
+        for age, infinitive, recent in (
+            (3, "hablar", "1" * 10),
+            (2, "comer", "1" * 2 + "0" * 8),
+            (1, "vivir", "1" * 9 + "0"),
+        ):
+            db.session.add(
+                VerbCard(
+                    user_sub=E2E_USER["sub"],
+                    lang="es",
+                    infinitive=infinitive,
+                    times_practiced=len(recent),
+                    times_correct=recent.count("1"),
+                    recent_results=recent,
+                    created_at=now - timedelta(days=age),
+                )
+            )
+        for tense, recent in ((PRESENT, "1" * 10), (FUTURE, "0" * 4)):
+            db.session.add(
+                ConjugationStat(
+                    user_sub=E2E_USER["sub"],
+                    lang="es",
+                    tense_key=tense,
+                    person_index=0,
+                    times_practiced=len(recent),
+                    times_correct=recent.count("1"),
+                    recent_results=recent,
+                )
+            )
+        db.session.commit()
+    me.login()
+    page = me.page
+    page.goto("/es/conjugate")
+
+    # Newest first, until sorted by score; the choice sticks.
+    names = page.locator("#conjugate-list .conjugate-list-infinitive")
+    expect(names).to_have_text(["vivir", "comer", "hablar"])
+    page.locator("#cards-sort-select").select_option("score_asc")
+    expect(names).to_have_text(["comer", "vivir", "hablar"])
+    page.reload()
+    expect(page.locator("#cards-sort-select")).to_have_value("score_asc")
+    expect(names).to_have_text(["comer", "vivir", "hablar"])
+
+    # The insights list what is ticked, weakest first, and follow the ticks.
+    page.locator(".conjugate-stats-summary").click()
+    tenses = page.locator("#conjugate-scores-tenses .cards-dashboard-toplist-item")
+    expect(tenses).to_have_count(1)
+    expect(tenses.first).to_contain_text("Presente")
+    expect(tenses.first.locator(".cards-progress-text")).to_have_text("100%")
+    form = page.locator("#conjugate-practice-form")
+    form.locator(f"input[name=tenses][value='{FUTURE}']").check()
+    expect(tenses.locator(".cards-dashboard-toplist-front")).to_have_text(
+        ["Futuro", "Presente"]
+    )
+    expect(tenses.first.locator(".cards-progress-text")).to_have_text("0%")
+    persons = page.locator("#conjugate-scores-persons .cards-dashboard-toplist-front")
+    expect(persons).to_have_count(5)
+    expect(persons.last).to_have_text("yo")  # the only one practised: 10/14
+    form.locator("input[name=include_vosotros]").check()
+    expect(persons).to_have_count(6)
+
+    # A recap of the weak tense runs as long as the form says, and after a
+    # reveal it moves on with a click when the form says so.
+    form.locator("input[name=reveal_mode][value=click]").check()
+    form.locator("input[name=count]").fill("3")
+    tense_row = page.locator("#conjugate-matrix [role=row]").nth(1)
+    tense_row.locator("[role=cell]").nth(1).get_by_role("button").click()
+    expect(page).to_have_url(re.compile(r"/es/conjugate/practice$"))
+    expect(page.locator(".progress-info")).to_contain_text("1 / 3")
+    expect(page.locator(".conjugate-prompt-tense")).to_contain_text("Future")
+    page.get_by_role("button", name="Reveal").click()
+    expect(page.locator(".reveal-modal-answer")).to_be_visible()
+    expect(page.locator("#revealInput")).to_have_count(0)
+    page.locator(".reveal-modal-next").click()
+    expect(page.locator(".progress-info")).to_contain_text("2 / 3")
 
 
 def test_a_verb_challenge_is_played_by_a_friend_without_an_account(people):

@@ -38,8 +38,8 @@ pool per language generated offline; the app only reads the committed JSON.
 | `tools/generate_conjugations_it.py` | PEP-723 generator for the Italian JSON (also verbecc). Italian quirks handled in extraction: the congiuntivo's "che " lead-in, the imperative's "-" placeholder, slash-joined alternatives, gender variants, and a curated `ESSERE_VERBS` set that force-rebuilds composite tenses (verbecc wrongly gives avere to piacere/riuscire). ~29 self-checks. |
 | `tools/generate_conjugations_de.py` | PEP-723 generator for the German JSON. verbecc has no German support, so this is a **self-contained rule engine**: weak verbs by rule, strong/mixed/modal verbs from an explicit `IRREGULAR`/`FULL_OVERRIDES` table, separable verbs from `SEPARABLE`, sein-auxiliary verbs from `SEIN_VERBS`. Ends with ~65 hard-coded self-checks that abort generation on any wrong form. |
 | `tools/generate_conjugations_en.py` | PEP-723 generator for both English JSON files. verbecc has no English either, so this is a self-contained rule engine like the German one: the -s/-ed/-ing spelling rules, irregular verbs from `IRREGULAR`, gaps from `STATIVE_VERBS` and `DEFECTIVE`, accepted variants from `ALTERNATE_PARTS` and `IZE_VERBS`. ~110 self-checks. |
-| `models.py` | `VerbCard` (a user's verb + `lang` + rolling score) and `ConjugationStat` (per-`(lang, tense, person)` tally for the insights dashboard). |
-| `static/js/conjugate.js` | Wires the `/<lang>/conjugate` manage page (autocomplete, settings, start). Reads the page language from the add-section's `data-lang` and sends it on every `/api/verbs*` call; reads the delete endpoint from `data-delete-base`. |
+| `models.py` | `VerbCard` (a user's verb + `lang` + rolling score) and `ConjugationStat` (per-`(lang, tense, person)` tally + rolling score, for the insights dashboard and the prioritized drill). |
+| `static/js/conjugate.js` | Wires the `/<lang>/conjugate` manage page (autocomplete, settings, start, the insights redrawn for the ticked settings). Reads the page language from the add-section's `data-lang` and sends it on every `/api/verbs*` call; reads the delete endpoint from `data-delete-base`. The verb list's sort is the cards page's `cards_sort.js`, under its own `localStorage` key. |
 
 ## Data Model
 
@@ -53,8 +53,11 @@ pool per language generated offline; the app only reads the committed JSON.
   `(user_sub, lang, tense_key, person_index)` (unique constraint `uq_conjstat_dim`).
   `VerbCard` already scores the *verb* dimension; this table adds the other two so
   the insights dashboard can rank which tenses and pronouns to practice, per
-  language. Lifetime counters only; `score` = `times_correct/times_practiced` or
-  `None`. Rows are recorded per attempt by `_record_conjugation_stat()`.
+  language, and the prioritized drill can ask them more often. A row spans every
+  verb. Scored like `Card` and `VerbCard`: lifetime counters, a 10-attempt
+  `recent_results` window that `score` reads (so a tense learnt late stops counting
+  as weak) and `last_practiced_at` for spacing. Rows are recorded per attempt by
+  `_record_conjugation_stat()`.
 
 ## Routes
 
@@ -69,23 +72,29 @@ un-namespaced but take a `lang` parameter (query string on the search, JSON body
 elsewhere) that defaults to `"es"`; `/api/conjugate/validate` reads the language
 from the active practice session.
 
-- `/<lang_code>/conjugate` — manage page: add-verb form with autocomplete, a foldable insights
-  dashboard (shown once any attempt exists), the user's verb list for that language, and
-  practice settings (tense checklist, optional-person toggle where the language has one,
-  difficulty, sampling, count) + Start. The dashboard is built by
-  `_build_conjugate_dashboard_stats()` — three weakest-first panels (tenses, verbs,
-  pronouns) scoped to the page's language.
+- `/<lang_code>/conjugate` — manage page: add-verb form with autocomplete, practice
+  settings (tense checklist, optional-person toggle where the language has one,
+  difficulty, sampling, after-reveal mode, count) + Start, a foldable insights
+  dashboard (shown once any attempt exists), and the user's verb list for that
+  language with each verb's score ring, sortable like the cards list. The dashboard is
+  built by `_build_conjugate_dashboard_stats()`: a matrix of tenses / verbs / pronouns
+  × unpracticed / weak / needs work, each cell counting its members with a Recap
+  button, and under it each ticked tense and pronoun by name with its ring, weakest
+  first, as the cards dashboard lists cards. Both follow the ticked settings.
 - `/api/verbs/search?q=&lang=` — autocomplete from that language's pool, excluding owned verbs.
 - `/api/verbs` (POST, JSON `{infinitive, lang}`) — add a verb; rejects verbs not in that
   language's pool with `{"unsupported": true}` (JS shows a popup). `/api/verbs/<id>`
   (DELETE) and `/<lang_code>/conjugate/<id>/delete` (POST fallback) remove a verb.
 - `/<lang_code>/conjugate/practice/start` (POST) — builds a session from selected `tenses`,
   `include_vosotros` (ignored for languages without an optional person), `difficulty`
-  (advanced/hardcore), `sampling_mode`, `count` (default 10). The session state stores
-  its `lang`; requests for another language's practice/results leave it untouched.
+  (advanced/hardcore), `sampling_mode`, `reveal_mode` (`type`/`click`), `count`
+  (default 10). Prioritized sampling picks a verb with `_pick_weighted_card()`, then the
+  tense and person with the same weight over that cell's `ConjugationStat`
+  (`_pick_weighted_cell()`). The session state stores its `lang`; requests for another
+  language's practice/results leave it untouched.
 - `/<lang_code>/conjugate/practice` (GET/POST) — prompt is verb + pronoun + tense; typed answer
   checked with `check_answer_advanced`; reveal/next with type-to-continue (reuses
-  `cards_practice_reveal.js`); advanced mode highlights words live. Each attempt
+  `cards_practice_reveal.js`) or a click; advanced mode highlights words live. Each attempt
   updates the owning `VerbCard` and the matching `ConjugationStat`.
 - `/<lang_code>/conjugate/practice/results` — final score, clears state.
 - `/api/conjugate/validate` (POST) — word-by-word feedback (disabled in hardcore).
@@ -277,8 +286,9 @@ the JS lives in `static/js/cards.js`, `static/js/conjugate.js` and
 
 `tests/test_conjugate.py` covers the generic mechanics against Spanish: verb add /
 validate-against-pool / reject-unknown, autocomplete, the practice flow + scoring,
-the vosotros toggle, the validate API, and the insights dashboard +
-`ConjugationStat` recording. `tests/test_conjugate_de.py` covers the German pool
+the vosotros toggle, the validate API, the insights dashboard +
+`ConjugationStat` recording and its rolling score, and the prioritized drill's choice
+of tense and person. `tests/test_conjugate_de.py` covers the German pool
 (form spot-checks incl. separable verbs and modals) and everything
 multi-language: `lang` scoping of the API endpoints, pool isolation, the missing
 vosotros toggle, and per-language sessions/dashboards.

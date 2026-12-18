@@ -94,29 +94,62 @@
         countEl.textContent = '(' + n + ')';
     }
 
-    function buildEmptyRing() {
-        const wrap = document.createElement('div');
-        wrap.className = 'cards-progress cards-progress-empty';
-        wrap.setAttribute('data-score', '');
-        wrap.setAttribute('data-practiced', '0');
-        wrap.setAttribute('aria-label', 'No practice attempts yet');
+    // The score ring of templates/_progress_ring.html, built in the page: an
+    // empty track and a dash without a score, else an arc from red to green.
+    function buildRing(score, practiced, correct) {
         const svgNS = 'http://www.w3.org/2000/svg';
+        const wrap = document.createElement('div');
         const svg = document.createElementNS(svgNS, 'svg');
         svg.setAttribute('class', 'cards-progress-svg');
         svg.setAttribute('viewBox', '0 0 36 36');
         svg.setAttribute('aria-hidden', 'true');
-        const track = document.createElementNS(svgNS, 'circle');
-        track.setAttribute('class', 'cards-progress-track');
-        track.setAttribute('cx', '18');
-        track.setAttribute('cy', '18');
-        track.setAttribute('r', '15.9155');
-        svg.appendChild(track);
+        function circle(cls) {
+            const c = document.createElementNS(svgNS, 'circle');
+            c.setAttribute('class', cls);
+            c.setAttribute('cx', '18');
+            c.setAttribute('cy', '18');
+            c.setAttribute('r', '15.9155');
+            svg.appendChild(c);
+            return c;
+        }
+        circle('cards-progress-track');
         const text = document.createElement('span');
         text.className = 'cards-progress-text';
-        text.textContent = '—';
+        if (score === null || score === undefined) {
+            wrap.className = 'cards-progress cards-progress-empty';
+            wrap.setAttribute('data-score', '');
+            wrap.setAttribute('data-practiced', '0');
+            wrap.setAttribute('aria-label', 'No practice attempts yet');
+            text.textContent = '—';
+        } else {
+            const pct = Math.round(score * 100);
+            wrap.className = 'cards-progress';
+            wrap.setAttribute('data-score', String(score));
+            wrap.setAttribute('data-practiced', String(practiced));
+            wrap.style.setProperty(
+                '--progress-color', 'hsl(' + (Math.round(1200 * score) / 10) + ', 70%, 42%)'
+            );
+            wrap.setAttribute(
+                'aria-label',
+                pct + '% correct recently (' + correct + '/' + practiced + ' all time)'
+            );
+            circle('cards-progress-bar').setAttribute('stroke-dasharray', pct + ' 100');
+            text.textContent = pct + '%';
+        }
         wrap.appendChild(svg);
         wrap.appendChild(text);
         return wrap;
+    }
+
+    function buildEmptyRing() {
+        return buildRing(null, 0, 0);
+    }
+
+    // Puts verbs just added where the list's sort (cards_sort.js) wants them.
+    function applySort() {
+        if (typeof window.diminumeroCardsApplySort === 'function') {
+            window.diminumeroCardsApplySort();
+        }
     }
 
     function buildVerbLi(verb, opts) {
@@ -124,6 +157,7 @@
         const li = document.createElement('li');
         li.className = 'cards-list-item conjugate-list-item';
         li.setAttribute('data-verb-id', String(verb.id));
+        li.setAttribute('data-created-at', verb.created_at || new Date().toISOString());
 
         const text = document.createElement('div');
         text.className = 'cards-list-text';
@@ -166,9 +200,13 @@
         const section = document.querySelector('.cards-list-section');
         const empty = document.getElementById('conjugate-empty');
         if (empty) empty.remove();
+        // The page came with its sort hidden, there being nothing to sort.
+        const sort = document.querySelector('.conjugate-sort');
+        if (sort) sort.hidden = false;
         list = document.createElement('ul');
         list.className = 'cards-list conjugate-list';
         list.id = 'conjugate-list';
+        list.setAttribute('data-cards-list', '');
         if (section) section.appendChild(list);
         return list;
     }
@@ -303,6 +341,7 @@
                 // server-side if it turns out to already be a card.
                 list.insertBefore(buildVerbLi(data.verb, { missing: true }), list.firstChild);
                 updateCount();
+                applySort();
                 showToast(i18n.added);
             }
             input.value = '';
@@ -337,10 +376,12 @@
     });
 
     // ----- Insights matrix (reactive to the practice settings) -------------
-    // The matrix mirrors what's selected in the practice form below it: only the
+    // The matrix mirrors what's selected in the practice form above it: only the
     // ticked tenses and the vosotros toggle feed the tense / pronoun rows, and
-    // recap buttons inherit the current tenses, persons and difficulty. The verb
-    // row always covers every verb (verb scores aren't sliceable per tense).
+    // recap buttons inherit the current tenses, persons, difficulty, reveal mode
+    // and round length. The verb row always covers every verb (verb scores aren't
+    // sliceable per tense). The tense and pronoun lists under it follow the same
+    // selection.
 
     (function initMatrix() {
         const matrixEl = document.getElementById('conjugate-matrix');
@@ -356,6 +397,8 @@
         }
         if (!data.categories) return;
 
+        // Every score here is over recent attempts (app.py's _conj_tally and
+        // VerbCard.score), so the three rows agree on what "weak" means.
         function categoryOf(score) {
             if (score === null || score === undefined) return 'unpracticed';
             if (score < 0.5) return 'weak';
@@ -363,8 +406,8 @@
             return null; // strong — not shown in the matrix
         }
 
-        function scoreFromCounts(practiced, correct) {
-            return practiced ? correct / practiced : null;
+        function scoreOf(item) {
+            return item.score;
         }
 
         function readSelection() {
@@ -377,9 +420,7 @@
             const persons = data.persons
                 .filter(function (p) { return !p.optional || vosotrosOn; })
                 .map(function (p) { return p.index; });
-            const diffEl = practiceForm.querySelector('input[name="difficulty"]:checked');
-            const difficulty = diffEl ? diffEl.value : 'advanced';
-            return { tenses: tenses, persons: persons, difficulty: difficulty };
+            return { tenses: tenses, persons: persons };
         }
 
         function bucket(items, scoreFn) {
@@ -402,13 +443,9 @@
                 return selPersons.indexOf(p.index) !== -1;
             });
 
-            const tenseM = bucket(tenseItems, function (t) {
-                return scoreFromCounts(t.practiced, t.correct);
-            });
-            const verbM = bucket(data.verbs, function (v) { return v.score; });
-            const personM = bucket(personItems, function (p) {
-                return scoreFromCounts(p.practiced, p.correct);
-            });
+            const tenseM = bucket(tenseItems, scoreOf);
+            const verbM = bucket(data.verbs, scoreOf);
+            const personM = bucket(personItems, scoreOf);
 
             function cells(members, tensesFn, verbIdsFn, personsFn) {
                 const out = {};
@@ -471,7 +508,7 @@
             return input;
         }
 
-        function buildCell(cell, difficulty) {
+        function buildCell(cell) {
             const div = document.createElement('div');
             div.className = 'conjugate-matrix-cell' + (cell.count === 0 ? ' conjugate-matrix-cell-empty' : '');
             div.setAttribute('role', 'cell');
@@ -484,7 +521,9 @@
                 cell.tenses.forEach(function (t) { form.appendChild(hidden('tenses', t)); });
                 cell.verb_ids.forEach(function (v) { form.appendChild(hidden('verb_ids', v)); });
                 cell.persons.forEach(function (p) { form.appendChild(hidden('persons', p)); });
-                form.appendChild(hidden('difficulty', difficulty));
+                // Difficulty, reveal mode and count are copied from the practice
+                // form as the recap is submitted (see syncRecap below).
+                form.appendChild(hidden('difficulty', 'advanced'));
                 form.appendChild(hidden('sampling_mode', 'prioritized'));
                 form.appendChild(hidden('reveal_mode', 'type'));
                 form.appendChild(hidden('count', data.default_count));
@@ -522,13 +561,68 @@
                 row.setAttribute('role', 'row');
                 row.appendChild(makeSpan('conjugate-matrix-rowhead', dim.label, 'rowheader'));
                 data.categories.forEach(function (cat) {
-                    row.appendChild(buildCell(dim.cells[cat], sel.difficulty));
+                    row.appendChild(buildCell(dim.cells[cat]));
                 });
                 matrixEl.appendChild(row);
             });
+
+            renderScores(
+                'conjugate-scores-tenses',
+                data.tenses.filter(function (t) { return sel.tenses.indexOf(t.key) !== -1; })
+            );
+            renderScores(
+                'conjugate-scores-persons',
+                data.persons.filter(function (p) { return sel.persons.indexOf(p.index) !== -1; })
+            );
         }
 
-        practiceForm.addEventListener('change', render);
+        // A list of tenses or pronouns with their rings, weakest first and
+        // unpractised as 0, like app.py's _weakest_first. Array.sort is stable,
+        // so ties keep the configured order.
+        function renderScores(listId, items) {
+            const list = document.getElementById(listId);
+            if (!list) return;
+            list.innerHTML = '';
+            items.slice().sort(function (a, b) {
+                return (a.score || 0) - (b.score || 0);
+            }).forEach(function (item) {
+                const li = document.createElement('li');
+                li.className = 'cards-dashboard-toplist-item';
+                const text = document.createElement('div');
+                text.className = 'cards-dashboard-toplist-text';
+                text.appendChild(makeSpan('cards-dashboard-toplist-front', item.label));
+                if (item.sublabel) {
+                    text.appendChild(makeSpan('cards-dashboard-toplist-back', item.sublabel));
+                }
+                li.appendChild(text);
+                li.appendChild(buildRing(item.score, item.times_practiced, item.times_correct));
+                list.appendChild(li);
+            });
+        }
+
+        // A recap starts a round with the practice form's difficulty, reveal
+        // mode and length, read as it is pressed. The count doesn't change
+        // the matrix, so a change to it redraws nothing: a count typed and then
+        // left by clicking a recap button fires its change on that click, and
+        // a redraw then would take the button away from under it.
+        function syncRecap(form) {
+            ['difficulty', 'reveal_mode'].forEach(function (name) {
+                const chosen = practiceForm.querySelector('input[name="' + name + '"]:checked');
+                const field = form.querySelector('input[name="' + name + '"]');
+                if (chosen && field) field.value = chosen.value;
+            });
+            const count = practiceForm.querySelector('input[name="count"]');
+            const field = form.querySelector('input[name="count"]');
+            if (count && field && count.value) field.value = count.value;
+        }
+
+        matrixEl.addEventListener('submit', function (e) {
+            if (e.target.classList.contains('conjugate-matrix-recap-form')) syncRecap(e.target);
+        });
+        practiceForm.addEventListener('change', function (e) {
+            if (e.target && e.target.name === 'count') return;
+            render();
+        });
         render();
     }());
 
@@ -567,6 +661,7 @@
                     list.insertBefore(buildVerbLi(verb), list.firstChild);
                 });
                 updateCount();
+                applySort();
                 // Whatever was left unticked is still on offer.
                 const remaining = data.remaining || 0;
                 importBtn.setAttribute('data-count', String(remaining));

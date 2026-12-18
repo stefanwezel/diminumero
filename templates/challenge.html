@@ -111,9 +111,11 @@
         {# The share box, on the sender's page and a result only: the link is
            the invitation, and has nothing to send. Captured so it can come
            first: a creator who pressed Share on the create form came for the
-           link, not to start playing. data-share-focus puts the keyboard on
-           its button, one tap from the phone's share sheet (which no page may
-           open without that tap). After a round the link is still the
+           link, not to start playing. It has one button: Copy link, which
+           challenge.js turns into Share (the device's sheet, which has its own
+           Copy) on a phone or tablet. data-share-focus puts the keyboard on
+           it, one tap from that sheet (which no page may open without the
+           tap). After a round the link is still the
            challenge, now carrying the scores: whoever opens it plays the same
            questions. Only someone who was sent it sends it "back". #}
         {% set share_title = get_text('challenge_share_title_result') if view == 'finished' and not sender else get_text('challenge_share_title_invite') %}

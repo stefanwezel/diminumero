@@ -130,9 +130,11 @@ def browser():
 class Browsing:
     """A browser profile: its own cookies and localStorage, like one person."""
 
-    def __init__(self, browser, server_url):
+    def __init__(self, browser, server_url, **options):
         self.server_url = server_url
-        self.context = browser.new_context(base_url=server_url, locale="en-GB")
+        self.context = browser.new_context(
+            base_url=server_url, locale="en-GB", **options
+        )
         self.context.set_default_timeout(TIMEOUT_MS)
         self.page_errors = []
         host = urlsplit(server_url).netloc
@@ -175,11 +177,15 @@ class Browsing:
 
 @pytest.fixture
 def people(browser, server_url):
-    """A factory of independent browser profiles; closed after the test."""
+    """A factory of independent browser profiles; closed after the test.
+
+    Keyword arguments go to the profile's browser context: a phone is
+    `people(is_mobile=True, has_touch=True, viewport=...)`.
+    """
     made = []
 
-    def make():
-        person = Browsing(browser, server_url)
+    def make(**options):
+        person = Browsing(browser, server_url, **options)
         made.append(person)
         return person
 

@@ -86,6 +86,86 @@ def test_play_first_send_the_link_and_see_the_friend_on_the_board(people):
     expect(carla).to_have_url(link)
 
 
+# Headless Chromium has no share sheet: this one records what it is given.
+FAKE_SHARE_SHEET = """
+    navigator.share = function (data) {
+        window.sharedWith = data;
+        return Promise.resolve();
+    };
+"""
+
+
+def make_a_challenge_to_share(page):
+    page.goto("/challenge?lang=es")
+    page.locator("input[name=kind][value=numbers]").check()
+    page.locator("#challenge-share-first").click()
+    expect(page).to_have_url(re.compile(r"/challenge/[^/]+/share$"))
+
+
+def test_the_link_is_sent_with_one_button_share_on_a_phone_copy_elsewhere(people):
+    """Two buttons that both send the link (Share and Copy link) left people
+    on a phone wondering which to press. A phone gets its share sheet, which
+    has a Copy of its own; a computer gets Copy link, even when its browser
+    could open a share dialog too."""
+    phone = people(
+        is_mobile=True, has_touch=True, viewport={"width": 390, "height": 844}
+    )
+    phone.context.add_init_script(FAKE_SHARE_SHEET)
+    phone.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page = phone.page
+    make_a_challenge_to_share(page)
+    share = page.locator("#challenge-share-native")
+    expect(share).to_be_visible()
+    expect(share).to_be_focused()
+    expect(page.locator("#challenge-share-copy")).to_be_hidden()
+    share.click()
+    link = page.locator("#challenge-share-url").input_value()
+    page.wait_for_function("window.sharedWith !== undefined")
+    assert page.evaluate("window.sharedWith.url") == link
+
+    # Closing the sheet does nothing. A sheet that can't open hands over to
+    # Copy link, with the keyboard on it: the copy tried on the way may be
+    # refused (the tap went to the sheet), so a button to press must be left.
+    # (In a function body: an expression that is a function, evaluate calls.)
+    page.evaluate(
+        "() => { navigator.share = () =>"
+        " Promise.reject(new DOMException('', 'AbortError')); }"
+    )
+    share.click()
+    expect(share).to_have_text("Share")
+    expect(share).to_be_visible()
+    page.evaluate(
+        "() => { navigator.share = () =>"
+        " Promise.reject(new DOMException('', 'NotAllowedError')); }"
+    )
+    share.click()
+    copy = page.locator("#challenge-share-copy")
+    expect(copy).to_be_visible()
+    expect(copy).to_be_focused()
+    expect(share).to_be_hidden()
+    page.evaluate("navigator.clipboard.writeText('')")
+    copy.click()
+    expect(copy).to_have_text("Copied!")
+    assert page.evaluate("navigator.clipboard.readText()") == link
+
+    computer = people()
+    computer.context.add_init_script(FAKE_SHARE_SHEET)
+    page = computer.page
+    make_a_challenge_to_share(page)
+    copy = page.locator("#challenge-share-copy")
+    expect(copy).to_be_visible()
+    expect(copy).to_be_focused()
+    expect(page.locator("#challenge-share-native")).to_be_hidden()
+    copy.click()
+    expect(copy).to_have_text("Copied!")
+    assert page.evaluate("window.sharedWith === undefined")
+    # A second tap while it says so: the label still comes back, and stays.
+    # (Polling alone could catch it between the two taps' timers.)
+    copy.click()
+    page.wait_for_timeout(1800)
+    expect(copy).to_have_text("Copy link")
+
+
 def test_the_form_remembers_its_settings_and_share_puts_the_link_first(people):
     maker = people()
     page = maker.page
@@ -105,6 +185,7 @@ def test_the_form_remembers_its_settings_and_share_puts_the_link_first(people):
     start = page.locator("form.challenge-start")
     assert share.bounding_box()["y"] < start.bounding_box()["y"]
     expect(page.locator("#challenge-share-copy")).to_be_focused()
+    expect(page.locator("#challenge-share-native")).to_be_hidden()
     link = page.locator("#challenge-share-url").input_value()
 
     # Reloading it is no longer "just arrived": Start is first again.

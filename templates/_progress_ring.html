@@ -1,6 +1,9 @@
 {# Circular score badge shown on each card in /cards. Renders a gray track
    plus a colored progress arc whose hue interpolates from red (0%) to green
    (100%). Unpracticed cards (score is None) show only the track + an em-dash.
+   The percentage is the score, over the last ten attempts; the counts in the
+   label are all-time, and the label says which is which (cards.js and
+   conjugate.js build the same label).
    The radius 15.9155 makes the circle's circumference ≈ 100, so the
    stroke-dasharray maps 1:1 to the percentage. #}
 {% macro progress_ring(card) -%}
@@ -11,7 +14,7 @@
      data-score="{{ card.score }}"
      data-practiced="{{ card.times_practiced }}"
      style="--progress-color: hsl({{ hue }}, 70%, 42%);"
-     aria-label="{{ pct }}% correct ({{ card.times_correct }}/{{ card.times_practiced }})">
+     aria-label="{{ pct }}% correct recently ({{ card.times_correct }}/{{ card.times_practiced }} all time)">
   <svg class="cards-progress-svg" viewBox="0 0 36 36" aria-hidden="true">
     <circle class="cards-progress-track" cx="18" cy="18" r="15.9155"></circle>
     <circle class="cards-progress-bar" cx="18" cy="18" r="15.9155"

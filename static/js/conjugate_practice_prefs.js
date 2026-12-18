@@ -3,6 +3,7 @@
 
     var SAMPLING_MODES = ['prioritized', 'random'];
     var DIFFICULTIES = ['advanced', 'hardcore'];
+    var REVEAL_MODES = ['type', 'click'];
 
     var form = document.querySelector('.conjugate-practice-form');
     if (!form) return;
@@ -88,6 +89,7 @@
         }
         setRadio('difficulty', saved.difficulty, DIFFICULTIES);
         setRadio('sampling_mode', saved.sampling_mode, SAMPLING_MODES);
+        setRadio('reveal_mode', saved.reveal_mode, REVEAL_MODES);
         setCount(saved.count);
         notifyChange();
     }
@@ -108,6 +110,7 @@
                 include_vosotros: !!(vos && vos.checked),
                 difficulty: data.get('difficulty'),
                 sampling_mode: data.get('sampling_mode'),
+                reveal_mode: data.get('reveal_mode'),
                 count: data.get('count')
             }));
         } catch (e) {

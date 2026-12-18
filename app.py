@@ -5263,7 +5263,7 @@ def _days_since(ts: datetime | None) -> float | None:
     return max(0.0, (datetime.now(timezone.utc) - ts).total_seconds() / 86400.0)
 
 
-def _spacing_multiplier(card: Card | VerbCard) -> float:
+def _spacing_multiplier(card: Card | VerbCard | ConjugationStat) -> float:
     """How much to float a card back up for not having been seen lately.
 
     Ramps 1.0 -> PRIORITIZED_SPACING_MAX over PRIORITIZED_SPACING_DAYS. A card
@@ -5275,6 +5275,25 @@ def _spacing_multiplier(card: Card | VerbCard) -> float:
     if days is None:
         return 1.0
     return min(1.0 + days / PRIORITIZED_SPACING_DAYS, PRIORITIZED_SPACING_MAX)
+
+
+def _priority_weight(item: Card | VerbCard | ConjugationStat | None) -> float:
+    """The prioritized sampler's weight for one card, verb or tense/person cell.
+
+    Weight = ((1 - score)^2 + 1/(1 + times_practiced)^2 + epsilon) * spacing.
+    ``None`` is something with no row yet (a tense/person never asked): no
+    score, no attempts, no spacing signal. See `_pick_weighted_card`.
+    """
+    if item is None:
+        score, practiced, spacing = None, 0, 1.0
+    else:
+        score, practiced = item.score, item.times_practiced
+        spacing = _spacing_multiplier(item)
+    return (
+        (1.0 - (score if score is not None else 0.0)) ** 2
+        + 1.0 / (1.0 + practiced) ** 2
+        + PRIORITIZED_EPSILON
+    ) * spacing
 
 
 def _pick_weighted_card(candidates: list[Card | VerbCard]) -> Card | VerbCard:
@@ -5298,15 +5317,7 @@ def _pick_weighted_card(candidates: list[Card | VerbCard]) -> Card | VerbCard:
     decides *which* mastered card comes back — the one not seen in a fortnight
     rather than the one answered an hour ago.
     """
-    weights = [
-        (
-            (1.0 - (card.score if card.score is not None else 0.0)) ** 2
-            + 1.0 / (1.0 + card.times_practiced) ** 2
-            + PRIORITIZED_EPSILON
-        )
-        * _spacing_multiplier(card)
-        for card in candidates
-    ]
+    weights = [_priority_weight(card) for card in candidates]
     chosen = secrets.SystemRandom().choices(candidates, weights=weights, k=1)[0]
     if os.environ.get("LOG_CARD_SAMPLING"):
         breakdown = ", ".join(f"{c.id}:{w:.2f}" for c, w in zip(candidates, weights))
@@ -5834,6 +5845,29 @@ def _conj_category(score: float | None) -> str | None:
     return None
 
 
+def _conj_tally(rows: list[ConjugationStat]) -> dict:
+    """A tense's or a pronoun's figures, over its rows of `ConjugationStat`.
+
+    The lifetime counts, and a score over the rows' recent windows put
+    together, so a tense is "weak" by the measure a verb and a card are. The
+    keys are the ones `progress_ring` reads, so an item renders as a card does.
+    """
+    recent = "".join(row.recent_results or "" for row in rows)
+    return {
+        "times_practiced": sum(row.times_practiced for row in rows),
+        "times_correct": sum(row.times_correct for row in rows),
+        "score": recent.count("1") / len(recent) if recent else None,
+    }
+
+
+def _weakest_first(items: list[dict]) -> list[dict]:
+    """Lowest score first, unpractised counted as 0, as the cards list sorts
+    (and the prioritized drill weighs); ties keep the configured order."""
+    return sorted(
+        items, key=lambda item: item["score"] if item["score"] is not None else 0.0
+    )
+
+
 def _conj_build_matrix(
     lang_code: str,
     verbs: list[VerbCard],
@@ -5860,9 +5894,7 @@ def _conj_build_matrix(
     for t in conj_tenses(lang_code):
         if t["key"] not in sel_tenses:
             continue
-        counts = by_tense.get(t["key"], [0, 0])
-        score = (counts[1] / counts[0]) if counts[0] else None
-        cat = _conj_category(score)
+        cat = _conj_category(by_tense[t["key"]]["score"])
         if cat is not None:
             tense_members[cat].append(t["key"])
 
@@ -5876,9 +5908,7 @@ def _conj_build_matrix(
     for p in conj_persons(lang_code):
         if p["index"] not in sel_persons:
             continue
-        counts = by_person.get(p["index"], [0, 0])
-        score = (counts[1] / counts[0]) if counts[0] else None
-        cat = _conj_category(score)
+        cat = _conj_category(by_person[p["index"]]["score"])
         if cat is not None:
             person_members[cat].append(p["index"])
 
@@ -5942,7 +5972,14 @@ def _build_conjugate_dashboard_stats(
     per-person aggregates plus the verb list are emitted as JSON for that.
 
     Verbs are scored from `VerbCard`; tenses and pronouns are aggregated from
-    `ConjugationStat` rows (per user/lang/tense/person).
+    `ConjugationStat` rows (per user/lang/tense/person), and like a verb (and a
+    card) they are scored on recent attempts, so all three rows of the matrix
+    mean the same thing by "weak".
+
+    Below the matrix, each selected tense and pronoun is listed with its score
+    ring, weakest first, as the cards dashboard lists its cards: the matrix
+    counts them, the lists name them. Verbs aren't listed again there, since
+    the verb list below carries their rings and sorts by score.
     """
     total_attempts = sum(v.times_practiced for v in verbs)
     total_correct = sum(v.times_correct for v in verbs)
@@ -5953,17 +5990,38 @@ def _build_conjugate_dashboard_stats(
         .filter_by(user_sub=user_sub, lang=lang_code)
         .all()
     )
-
-    # Aggregate [practiced, correct] by tense and by person.
-    by_tense: dict[str, list[int]] = {}
-    by_person: dict[int, list[int]] = {}
+    rows_by_tense: dict[str, list[ConjugationStat]] = {}
+    rows_by_person: dict[int, list[ConjugationStat]] = {}
     for row in stats_rows:
-        t = by_tense.setdefault(row.tense_key, [0, 0])
-        t[0] += row.times_practiced
-        t[1] += row.times_correct
-        p = by_person.setdefault(row.person_index, [0, 0])
-        p[0] += row.times_practiced
-        p[1] += row.times_correct
+        rows_by_tense.setdefault(row.tense_key, []).append(row)
+        rows_by_person.setdefault(row.person_index, []).append(row)
+    by_tense = {
+        t["key"]: _conj_tally(rows_by_tense.get(t["key"], []))
+        for t in conj_tenses(lang_code)
+    }
+    by_person = {
+        p["index"]: _conj_tally(rows_by_person.get(p["index"], []))
+        for p in conj_persons(lang_code)
+    }
+    tense_items = [
+        {
+            "key": t["key"],
+            # The checklist's two names: the language's own, then English.
+            "label": t.get("label_native") or t["label_en"],
+            "sublabel": t["label_en"] if t.get("label_native") else "",
+            **by_tense[t["key"]],
+        }
+        for t in conj_tenses(lang_code)
+    ]
+    person_items = [
+        {
+            "index": p["index"],
+            "optional": p["optional"],
+            "label": p["label"],
+            **by_person[p["index"]],
+        }
+        for p in conj_persons(lang_code)
+    ]
 
     # Initial selection mirrors the practice form's defaults.
     default_tenses = [t["key"] for t in conj_tenses(lang_code) if t["default_on"]]
@@ -5989,23 +6047,8 @@ def _build_conjugate_dashboard_stats(
         "recap_label": get_text("cards_dashboard_recap_btn"),
         "start_url": url_for("conjugate_practice_start", lang_code=lang_code),
         "default_count": CONJ_QUESTIONS_DEFAULT,
-        "tenses": [
-            {
-                "key": t["key"],
-                "practiced": by_tense.get(t["key"], [0, 0])[0],
-                "correct": by_tense.get(t["key"], [0, 0])[1],
-            }
-            for t in conj_tenses(lang_code)
-        ],
-        "persons": [
-            {
-                "index": p["index"],
-                "optional": p["optional"],
-                "practiced": by_person.get(p["index"], [0, 0])[0],
-                "correct": by_person.get(p["index"], [0, 0])[1],
-            }
-            for p in conj_persons(lang_code)
-        ],
+        "tenses": tense_items,
+        "persons": person_items,
         "verbs": [
             {
                 "id": v.id,
@@ -6025,6 +6068,12 @@ def _build_conjugate_dashboard_stats(
         "overall_accuracy": overall_accuracy,
         "matrix": matrix,
         "matrix_categories": list(CONJ_MATRIX_CATEGORIES),
+        "tense_scores": _weakest_first(
+            [t for t in tense_items if t["key"] in default_tenses]
+        ),
+        "person_scores": _weakest_first(
+            [p for p in person_items if p["index"] in default_persons]
+        ),
         "data_json": data_json,
     }
 
@@ -6323,7 +6372,8 @@ def _build_conjugation_hint(
 def _record_conjugation_stat(
     user_sub: str, lang_code: str, tense_key: str, person_index: int, correct: bool
 ) -> None:
-    """Upsert the per-(lang, tense, person) practice tally for the insights."""
+    """Upsert the per-(lang, tense, person) tally behind the insights and the
+    prioritized drill's choice of tense and person."""
     stat = (
         db.session.query(ConjugationStat)
         .filter_by(
@@ -6347,6 +6397,32 @@ def _record_conjugation_stat(
     stat.times_practiced += 1
     if correct:
         stat.times_correct += 1
+    stat.record_attempt(correct)
+
+
+def _conjugation_stats_by_cell(
+    user_sub: str, lang_code: str
+) -> dict[tuple[str, int], ConjugationStat]:
+    """One user's tallies in one language, keyed by (tense key, person index)."""
+    return {
+        (row.tense_key, row.person_index): row
+        for row in db.session.query(ConjugationStat)
+        .filter_by(user_sub=user_sub, lang=lang_code)
+        .all()
+    }
+
+
+def _pick_weighted_cell(
+    options: list[tuple[str, int]], stats: dict[tuple[str, int], ConjugationStat]
+) -> tuple[str, int]:
+    """Pick a (tense, person) the way `_pick_weighted_card` picks a verb.
+
+    A cell's tally spans every verb (it is the tense's endings, not one
+    verb's), so a weak "preterite, tú" comes up more often whichever verb
+    was drawn, and one never asked weighs most until it has been.
+    """
+    weights = [_priority_weight(stats.get(option)) for option in options]
+    return secrets.SystemRandom().choices(options, weights=weights, k=1)[0]
 
 
 def _conj_selection_has_question(
@@ -6533,8 +6609,11 @@ def _conj_accepted_forms(
 def _load_next_conjugation(state: dict) -> dict | None:
     """Pick the next unasked (verb, tense, person) question; advance state.
 
-    Samples a verb (weighted toward weak/unpracticed verbs in prioritized mode),
-    then a random available tense+person for that verb that hasn't been asked.
+    Samples a verb, then an available tense+person for that verb that hasn't
+    been asked. In prioritized mode both draws lean toward what is weak,
+    unpractised or long unseen: the verb by its own score, the tense+person by
+    its tally across all verbs. Two draws rather than one over every triple,
+    so a verb's chance doesn't grow with how many tenses it has a form in.
     Verbs whose questions are all exhausted are dropped and another is tried.
     A friend's verb challenge asks its planned questions instead.
     """
@@ -6571,11 +6650,14 @@ def _load_next_conjugation(state: dict) -> dict | None:
         return None
     if state.get("sampling_mode") == "prioritized":
         verb = _pick_weighted_card(candidates)
+        tense_key, person_index = _pick_weighted_cell(
+            open_questions(verb),
+            _conjugation_stats_by_cell(_current_user_sub(), lang_code),
+        )
     else:
         verb = candidates[secrets.randbelow(len(candidates))]
-
-    options = open_questions(verb)
-    tense_key, person_index = options[secrets.randbelow(len(options))]
+        options = open_questions(verb)
+        tense_key, person_index = options[secrets.randbelow(len(options))]
     correct = _form_available(lang_code, verb.infinitive, tense_key, person_index)
     current = {
         "verb_id": verb.id,

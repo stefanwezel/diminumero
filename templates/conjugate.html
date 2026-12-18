@@ -144,6 +144,18 @@
                 </label>
             </fieldset>
 
+            <fieldset class="cards-direction-fieldset cards-reveal-mode-fieldset">
+                <legend>{{ get_text('cards_reveal_mode_label') }}</legend>
+                <label class="cards-radio">
+                    <input type="radio" name="reveal_mode" value="type" checked>
+                    <span>{{ get_text('cards_reveal_mode_type') }}</span>
+                </label>
+                <label class="cards-radio">
+                    <input type="radio" name="reveal_mode" value="click">
+                    <span>{{ get_text('cards_reveal_mode_click') }}</span>
+                </label>
+            </fieldset>
+
             <label class="cards-count-input">
                 <span class="cards-count-input-label">{{ get_text('conjugate_count_label') }}</span>
                 <input type="number" name="count" value="{{ default_count }}"
@@ -229,13 +241,59 @@
                 </div>
                 {% endfor %}
             </div>
+
+            {# Each selected tense and pronoun by name with its score ring,
+               weakest first, as the cards dashboard lists its cards. Verbs
+               have their rings in the list below, which sorts by score.
+               conjugate.js redraws both lists with the matrix. #}
+            <div class="cards-dashboard-toplists conjugate-scores">
+                {% for list_id, title, items in [
+                    ('conjugate-scores-tenses', get_text('conjugate_stats_by_tense'), dashboard.tense_scores),
+                    ('conjugate-scores-persons', get_text('conjugate_stats_by_pronoun'), dashboard.person_scores),
+                ] %}
+                <div class="cards-dashboard-toplist">
+                    <h4 class="cards-dashboard-toplist-title">{{ title }}</h4>
+                    <ul class="cards-dashboard-toplist-list" id="{{ list_id }}">
+                        {% for item in items %}
+                        <li class="cards-dashboard-toplist-item">
+                            <div class="cards-dashboard-toplist-text">
+                                <span class="cards-dashboard-toplist-front">{{ item.label }}</span>
+                                {% if item.sublabel %}<span class="cards-dashboard-toplist-back">{{ item.sublabel }}</span>{% endif %}
+                            </div>
+                            {{ progress_ring(item) }}
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endfor %}
+            </div>
             <script type="application/json" id="conjugate-stats-data">{{ dashboard.data_json|safe }}</script>
         </details>
         {% endif %}
+        {% endif %}
 
-        <ul class="cards-list conjugate-list" id="conjugate-list">
+        {# Rendered with no verbs too, hidden, for conjugate.js to show when
+           the first verbs are added in place: the list they go into is sorted
+           by this from then on, as after a reload. #}
+        <div class="cards-sort conjugate-sort"{% if not verbs %} hidden{% endif %}>
+            <label class="cards-sort-label" for="cards-sort-select">
+                {{ get_text('cards_sort_label') }}
+            </label>
+            {# cards_sort.js sorts the list below and remembers the choice under
+               its own key, apart from the cards page's. #}
+            <select id="cards-sort-select" class="cards-sort-select" autocomplete="off"
+                    data-sort-store="diminumero:verb_sort">
+                <option value="created_desc">{{ get_text('cards_sort_created') }}</option>
+                <option value="times_practiced_desc">{{ get_text('cards_sort_times_practiced') }}</option>
+                <option value="score_asc">{{ get_text('cards_sort_score') }}</option>
+            </select>
+        </div>
+
+        {% if verbs %}
+        <ul class="cards-list conjugate-list" id="conjugate-list" data-cards-list>
             {% for verb in verbs %}
-            <li class="cards-list-item conjugate-list-item" data-verb-id="{{ verb.id }}">
+            <li class="cards-list-item conjugate-list-item" data-verb-id="{{ verb.id }}"
+                data-created-at="{{ verb.created_at.isoformat() }}">
                 <div class="cards-list-text">
                     <span class="conjugate-list-infinitive">{{ verb.infinitive }}</span>
                 </div>
@@ -302,4 +360,5 @@
 
 <script src="{{ url_for('static', filename='js/conjugate.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/conjugate_practice_prefs.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/cards_sort.js') }}" defer></script>
 {% endblock %}

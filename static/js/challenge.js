@@ -340,40 +340,69 @@
 
     url.addEventListener('focus', function () { url.select(); });
 
-    // The phone's own share sheet (WhatsApp, Messages…) where there is one.
-    if (shareBtn && navigator.share) {
-        shareBtn.hidden = false;
-        shareBtn.addEventListener('click', function () {
-            navigator.share({ title: 'diminumero', text: text, url: url.value })
-                .catch(function () { /* dismissed */ });
-        });
-    }
+    var copiedLabel = (copyBtn && copyBtn.getAttribute('data-i18n-copied')) || 'Copied!';
+    // The label "Copied!" goes back to, read once: read at each tap, a second
+    // tap within the 1.6 s would take "Copied!" for the label and leave it.
+    var copyLabel = copyBtn
+        ? (copyBtn.getAttribute('data-i18n-copy') || copyBtn.textContent.trim())
+        : '';
+    var copiedTimer = null;
 
-    if (copyBtn) {
-        var labels = {
-            copy: copyBtn.getAttribute('data-i18n-copy') || 'Copy link',
-            copied: copyBtn.getAttribute('data-i18n-copied') || 'Copied!'
-        };
+    // Copies the link and says so on Copy link. Says nothing when the browser
+    // refuses (execCommand answers false then rather than throwing): the link
+    // is selected in its field, and Copy link is there to press.
+    function copyLink() {
+        if (!copyBtn) return;
         var done = function () {
-            copyBtn.textContent = labels.copied;
-            setTimeout(function () { copyBtn.textContent = labels.copy; }, 1600);
+            copyBtn.textContent = copiedLabel;
+            clearTimeout(copiedTimer);
+            copiedTimer = setTimeout(function () { copyBtn.textContent = copyLabel; }, 1600);
         };
         var fallback = function () {
             url.select();
-            try { document.execCommand('copy'); done(); } catch (e) { /* noop */ }
+            var copied = false;
+            try { copied = document.execCommand('copy'); } catch (e) { /* refused */ }
+            if (copied) done();
         };
-        copyBtn.addEventListener('click', function () {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(url.value).then(done, fallback);
-            } else {
-                fallback();
-            }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url.value).then(done, fallback);
+        } else {
+            fallback();
+        }
+    }
+
+    // One button, never two that both send the link. On a phone or tablet it is
+    // Share, the device's own sheet (WhatsApp, Messages…), which has a Copy of
+    // its own; anywhere else it is Copy link, since a computer's link goes into
+    // a chat by pasting, and its share dialog (where there is one) is not what
+    // anyone reaches for there. The page arrives with Copy link, which is also
+    // what is left when the sheet can't open.
+    var phone = !!(navigator.share && window.matchMedia &&
+        window.matchMedia('(pointer: coarse)').matches);
+    if (copyBtn) copyBtn.addEventListener('click', copyLink);
+    if (shareBtn && copyBtn && phone) {
+        shareBtn.hidden = false;
+        copyBtn.hidden = true;
+        shareBtn.addEventListener('click', function () {
+            navigator.share({ title: 'diminumero', text: text, url: url.value })
+                .catch(function (err) {
+                    // Closing the sheet is the person's answer. Anything else
+                    // means it can't open here, so Copy link takes its place,
+                    // with the keyboard on it. The copy tried on the way may
+                    // be refused, since the tap that would allow it went to
+                    // the sheet, so it can't be all that happens.
+                    if (err && err.name === 'AbortError') return;
+                    shareBtn.hidden = true;
+                    copyBtn.hidden = false;
+                    copyBtn.focus();
+                    copyLink();
+                });
         });
     }
 
     // Arrived by pressing Share: the link is what they came for. Put focus on
-    // the phone's share button (or Copy link), one tap away; no page may open
-    // the share sheet by itself.
+    // the button there is (Share on a phone, else Copy link), one tap away; no
+    // page may open the share sheet by itself.
     if (box && box.hasAttribute('data-share-focus')) {
         var target = shareBtn && !shareBtn.hidden ? shareBtn : copyBtn;
         if (target) {
