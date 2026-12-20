@@ -4736,6 +4736,9 @@ html {
     line-height: 1.4;
     color: #4a4a5e;
 }
+.preset-share-hint a {
+    color: #654F6F;
+}
 .preset-share-row {
     display: flex;
     gap: 10px;

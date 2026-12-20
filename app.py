@@ -3498,7 +3498,7 @@ def challenge_new():
         if kind == challenge.KIND_SURPRISE:
             # challenge.js makes the pick itself when Start is pressed, so that
             # it knows whether the round needs the listening page's autoplay
-            # path; without JS, or for Share, it is made here.
+            # path; without JS, it is made here.
             picked = request.form.get("surprise_pick")
             if picked not in (challenge.KIND_NUMBERS, challenge.KIND_LISTENING):
                 picked = secrets.choice(
@@ -3553,7 +3553,7 @@ def challenge_new():
         selected_kind = None
     # A difficulty, and for verbs the tenses, likewise: "New challenge" on a
     # challenge's page (_new_challenge_url()) asks for the same kind of round
-    # again, which the form then shows ready to Start or Share.
+    # again, which the form then shows ready to Start.
     selected_difficulty = request.args.get("difficulty")
     difficulty_explicit = selected_difficulty in challenge.NUMBER_MODES
     if not difficulty_explicit:
@@ -3724,10 +3724,6 @@ def _mint_challenge(ch, name):
     # result, like it does after Start on the sender's page.
     if request.form.get("go") and _challenge_playable(ch):
         return _begin_challenge(ch, token, name, sender=True)
-    # Share: the sender's page, with the link above its Start button this
-    # once. In the session rather than the URL, which is the link being shared.
-    if request.form.get("share"):
-        session["challenge_share_first"] = ch.seed
     return redirect(url_for("challenge_sender_page", token=token), code=303)
 
 
@@ -3794,8 +3790,9 @@ def challenge_result_page(token):
 def challenge_sender_page(token):
     """The page of the person who made a challenge: its link, and Start.
 
-    Reached from the create form (Share), a rematch, or the conjugate page's
-    button, never from the link itself, which is what keeps the two apart.
+    Reached from the conjugate page's button, or by leaving a round started on
+    the create form before its first answer, never from the link itself, which
+    is what keeps the two apart.
     Anyone else, or its maker once they have played it, goes to the link:
     someone sent this address by mistake gets the invitation, not a page
     telling them their challenge is ready.
@@ -3813,7 +3810,7 @@ def _new_challenge_url(ch):
     """The create form, set to the same kind of round as `ch`.
 
     What "New challenge" opens: the same language, kind and difficulty (and
-    numeral system, or for verbs, tenses), with Start and Share at the top,
+    numeral system, or for verbs, tenses), with Start at the top,
     so playing the same kind of round again takes no more clicks than it
     would from a button that made one directly, and changing something takes
     no more either.
@@ -3840,11 +3837,6 @@ def _render_challenge(ch, token, view, sender, last=None):
     is the session's challenge_last, on a result page: this round's score and
     the id of the player's row on the board.
     """
-    share_first = False
-    if "challenge_share_first" in session:
-        share_first = session.pop("challenge_share_first") == ch.seed
-        share_first = share_first and view == "ready"
-
     last = last or {}
     rows, total = _challenge_board(ch.seed, mine=last.get("result"))
     best = rows[0] if rows else None
@@ -3907,7 +3899,6 @@ def _render_challenge(ch, token, view, sender, last=None):
         invalid=False,
         view=view,
         sender=sender,
-        share_first=share_first,
         ch=ch,
         token=token,
         rows=rows,

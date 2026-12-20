@@ -349,13 +349,6 @@ class TestCreate:
         assert state["challenge"]["token"]
         assert state["count"] == QUESTIONS_PER_QUIZ
 
-    def test_share_opens_the_page_with_the_link_first(self, client):
-        login(client)
-        add_verbs(CREATOR["sub"], COMMON_ES)
-        url = created_url(client, share="1")
-        html = client.get(f"{url}/share").get_data(as_text=True)
-        assert "data-share-focus" in html
-
     def test_surprise_never_picks_verbs(self, client):
         login(client)
         add_verbs(CREATOR["sub"], COMMON_ES)
@@ -555,7 +548,7 @@ class TestPlay:
         start(client, url, name="Ada")
         client.post(
             "/challenge",
-            data={"lang": "es", "kind": "numbers", "name": "Robert", "share": "1"},
+            data={"lang": "es", "kind": "numbers", "name": "Robert"},
         )
         result_url, _ = play(client)
         assert scores(result_url) == [("Ada", 10)]

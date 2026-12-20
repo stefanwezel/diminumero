@@ -296,7 +296,6 @@ class TestShareAQuiz:
                 "kind": "numbers",
                 "difficulty": "advanced",
                 "system_cy": "traditional",
-                "share": "1",
             },
         )
         invitation = client.get(response.location.removesuffix("/share"))

@@ -108,42 +108,6 @@
         </table>
         {% endif %}
 
-        {# The share box, on the sender's page and a result only: the link is
-           the invitation, and has nothing to send. Captured so it can come
-           first: a creator who pressed Share on the create form came for the
-           link, not to start playing. It has one button: Copy link, which
-           challenge.js turns into Share (the device's sheet, which has its own
-           Copy) on a phone or tablet. data-share-focus puts the keyboard on
-           it, one tap from that sheet (which no page may open without the
-           tap). After a round the link is still the
-           challenge, now carrying the scores: whoever opens it plays the same
-           questions. Only someone who was sent it sends it "back". #}
-        {% set share_title = get_text('challenge_share_title_result') if view == 'finished' and not sender else get_text('challenge_share_title_invite') %}
-        {% set share_box %}
-        {% if view in ('ready', 'finished') %}
-        <div class="preset-share challenge-share" data-share-text="{{ share_text }}"{% if share_first %} data-share-focus{% endif %}>
-            <h2 class="preset-share-title">{{ share_title }}</h2>
-            <div class="preset-share-row">
-                <input type="text" id="challenge-share-url" class="preset-share-url" readonly
-                       value="{{ share_url }}"
-                       aria-label="{{ share_title }}">
-                <button type="button" id="challenge-share-native" class="btn btn-primary preset-share-copy" hidden>
-                    {{ get_text('challenge_share_btn') }}
-                </button>
-                <button type="button" id="challenge-share-copy" class="btn btn-primary preset-share-copy"
-                        data-i18n-copy="{{ get_text('preset_share_copy') }}"
-                        data-i18n-copied="{{ get_text('preset_share_copied') }}">
-                    {{ get_text('preset_share_copy') }}
-                </button>
-            </div>
-            {% if view == 'finished' %}
-            <p class="preset-share-hint">{{ get_text('challenge_share_hint_own').format(questions) if sender else get_text('challenge_share_hint_result') }}</p>
-            {% endif %}
-        </div>
-        {% endif %}
-        {% endset %}
-        {% if share_first %}{{ share_box }}{% endif %}
-
         {% if view in ('ready', 'invite') %}
         {# Listening starts through quiz_listen.js's pjax: the submitting click
            keeps the page "user activated", which is what lets the first clip
@@ -164,7 +128,35 @@
         </form>
         {% endif %}
 
-        {% if not share_first %}{{ share_box }}{% endif %}
+        {# The share box, on the sender's page and a result only: the link is
+           the invitation, and has nothing to send. It has one button: Copy
+           link, which challenge.js turns into Share (the device's sheet,
+           which has its own Copy) on a phone or tablet. After a round the
+           link is still the challenge, now carrying the scores: whoever opens
+           it plays the same questions. Only someone who was sent it sends it
+           "back". #}
+        {% set share_title = get_text('challenge_share_title_result') if view == 'finished' and not sender else get_text('challenge_share_title_invite') %}
+        {% if view in ('ready', 'finished') %}
+        <div class="preset-share challenge-share" data-share-text="{{ share_text }}">
+            <h2 class="preset-share-title">{{ share_title }}</h2>
+            <div class="preset-share-row">
+                <input type="text" id="challenge-share-url" class="preset-share-url" readonly
+                       value="{{ share_url }}"
+                       aria-label="{{ share_title }}">
+                <button type="button" id="challenge-share-native" class="btn btn-primary preset-share-copy" hidden>
+                    {{ get_text('challenge_share_btn') }}
+                </button>
+                <button type="button" id="challenge-share-copy" class="btn btn-primary preset-share-copy"
+                        data-i18n-copy="{{ get_text('preset_share_copy') }}"
+                        data-i18n-copied="{{ get_text('preset_share_copied') }}">
+                    {{ get_text('preset_share_copy') }}
+                </button>
+            </div>
+            {% if view == 'finished' %}
+            <p class="preset-share-hint">{{ get_text('challenge_share_hint_own').format(questions) if sender else get_text('challenge_share_hint_result') }}</p>
+            {% endif %}
+        </div>
+        {% endif %}
 
         {% if verb_view %}
         {# The creator's verbs, which are the point of a verb challenge: a
@@ -215,7 +207,7 @@
 
         {% if view == 'finished' %}
         {# One way on after a round: the create form, set to this same kind
-           of round, with Start and Share at its top (_new_challenge_url()).
+           of round, with Start at its top (_new_challenge_url()).
            Not on the link, which is for accepting, nor on the sender's page. #}
         <div class="challenge-actions">
             <a href="{{ new_challenge_url }}" class="btn btn-secondary">{{ get_text('challenge_new_btn') }}</a>

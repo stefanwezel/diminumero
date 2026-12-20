@@ -1,5 +1,5 @@
 // Friend challenges: the create form's dependent fields, its remembered
-// defaults and Start/Share summary, a finished drill's "Challenge friends"
+// defaults and Start's summary, a finished drill's "Challenge friends"
 // panel, and the share box. Everything here is an enhancement — the forms
 // post, the panel opens and the link is readable and selectable without it.
 (function () {
@@ -233,7 +233,7 @@
         // it (null for a submit no button made). Safari before 15.4 has no
         // such property, so there the last submit button clicked stands in
         // (Enter in a field clicks the form's first one too). On the document,
-        // because Start and Share sit outside the form (form="challenge-form").
+        // because Start sits outside the form (form="challenge-form").
         var clicked = null;
         document.addEventListener('click', function (e) {
             var btn = e.target.closest && e.target.closest('button, input[type="submit"]');
@@ -398,15 +398,5 @@
                     copyLink();
                 });
         });
-    }
-
-    // Arrived by pressing Share: the link is what they came for. Put focus on
-    // the button there is (Share on a phone, else Copy link), one tap away; no
-    // page may open the share sheet by itself.
-    if (box && box.hasAttribute('data-share-focus')) {
-        var target = shareBtn && !shareBtn.hidden ? shareBtn : copyBtn;
-        if (target) {
-            try { target.focus({ preventScroll: false }); } catch (e) { target.focus(); }
-        }
     }
 })();

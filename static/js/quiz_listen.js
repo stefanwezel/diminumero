@@ -218,7 +218,7 @@
     // Which button submitted a form: e.submitter, where the browser has it
     // (null for a submit no button made). Safari before 15.4 has no such
     // property, and without the button's name Reveal and Next would be posted
-    // as answers, and the challenge form's Start as neither Start nor Share;
+    // as answers, and the challenge form's Start would only make the challenge;
     // so there the last submit button clicked stands in (Enter in a field
     // clicks the form's first one too). Captured on the document, ahead of
     // any handler that might stop the click.
