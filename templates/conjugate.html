@@ -242,10 +242,11 @@
                 {% endfor %}
             </div>
 
-            {# Each selected tense and pronoun by name with its score ring,
-               weakest first, as the cards dashboard lists its cards. Verbs
-               have their rings in the list below, which sorts by score.
-               conjugate.js redraws both lists with the matrix. #}
+            {# Each practised tense and each selected pronoun by name with its
+               score ring, weakest first, as the cards dashboard lists its
+               cards. Tenses never practised have their own list below, and
+               verbs have their rings in the verb list, which sorts by score.
+               conjugate.js redraws the pronouns as vosotros is ticked. #}
             <div class="cards-dashboard-toplists conjugate-scores">
                 {% for list_id, title, items in [
                     ('conjugate-scores-tenses', get_text('conjugate_stats_by_tense'), dashboard.tense_scores),
@@ -262,6 +263,8 @@
                             </div>
                             {{ progress_ring(item) }}
                         </li>
+                        {% else %}
+                        <li class="cards-dashboard-empty-hint">{{ get_text('conjugate_stats_none') }}</li>
                         {% endfor %}
                     </ul>
                 </div>
@@ -269,6 +272,35 @@
             </div>
             <script type="application/json" id="conjugate-stats-data">{{ dashboard.data_json|safe }}</script>
         </details>
+
+        {% if dashboard.untried_tenses %}
+        {# The tenses never practised, whatever is ticked above. Outside the
+           folded insights, since nobody opens a box to look for what they
+           don't know they're missing. Each button starts a round on its tense
+           alone; conjugate.js copies in the form's other settings. #}
+        <section class="conjugate-untried" aria-labelledby="conjugate-untried-heading">
+            <h3 class="conjugate-untried-heading" id="conjugate-untried-heading">{{ get_text('conjugate_untried_heading') }}</h3>
+            <p class="conjugate-untried-hint">{{ get_text('conjugate_untried_hint') }}
+                {% if has_conjugation_materials %}<a href="{{ url_for('learn_conjugations', lang_code=lang_code) }}">{{ get_text('learn_nav_conjugations_button') }}</a>{% endif %}
+            </p>
+            <form method="POST" action="{{ url_for('conjugate_practice_start', lang_code=lang_code) }}"
+                  class="conjugate-untried-form" id="conjugate-untried-form">
+                <input type="hidden" name="include_vosotros" value="0">
+                <input type="hidden" name="difficulty" value="advanced">
+                <input type="hidden" name="sampling_mode" value="prioritized">
+                <input type="hidden" name="reveal_mode" value="type">
+                <input type="hidden" name="count" value="{{ default_count }}">
+                {% for tense in dashboard.untried_tenses %}
+                <button type="submit" name="tenses" value="{{ tense.key }}"
+                        class="conjugate-untried-btn{% if loop.first %} conjugate-untried-btn-next{% endif %}">
+                    {% if loop.first %}<span class="conjugate-untried-next">{{ get_text('conjugate_untried_next') }}</span>{% endif %}
+                    <span>{{ tense.label }}</span>
+                    {% if tense.sublabel %}<span class="conjugate-untried-sub">{{ tense.sublabel }}</span>{% endif %}
+                </button>
+                {% endfor %}
+            </form>
+        </section>
+        {% endif %}
         {% endif %}
         {% endif %}
 

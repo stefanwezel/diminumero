@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from app import _build_conjugation_hint, _conj_category, app as flask_app
+from conjugation_config import conj_tenses
 from languages.es import conjugations as es_conjugations
 from models import ConjugationStat, VerbCard, db
 
@@ -279,8 +280,7 @@ def test_insights_after_practice_and_a_recap_from_them(client):
         "By pronoun",
     ):
         assert text in page, text
-    # The matrix is drawn for the default selection, but its data carries every
-    # tense, so the page can redraw it for any other.
+    # The data behind the matrix carries every tense.
     blob = re.search(r'id="conjugate-stats-data">(.*?)</script>', page, re.S)[1]
     data = json.loads(blob)
     tally = {t["key"]: t["times_practiced"] for t in data["tenses"]}
@@ -292,10 +292,9 @@ def test_insights_after_practice_and_a_recap_from_them(client):
         0.0,
     )
     assert len(data["verbs"]) == 1 and any(p["optional"] for p in data["persons"])
-    # Drawn for the default selection: the present only, never practised.
+    # By tense lists what was practised, though only the present is ticked.
     tenses = re.search(r'id="conjugate-scores-tenses">(.*?)</ul>', page, re.S)[1]
-    assert "Presente" in tenses and "Futuro" not in tenses
-    assert "No practice attempts yet" in tenses
+    assert "Futuro" in tenses and "Presente" not in tenses
 
     # A recap button practises exactly that verb, tense and person.
     client.post(
@@ -341,6 +340,81 @@ def insights(client):
     page = client.get("/es/conjugate").get_data(as_text=True)
     blob = re.search(r'id="conjugate-stats-data">(.*?)</script>', page, re.S)[1]
     return json.loads(blob)
+
+
+def tense_counts(page):
+    """The matrix's tenses row as served: unpracticed, weak, needs work."""
+    row = page.split('role="rowheader">Tenses to practice<')[1]
+    return [int(n) for n in re.findall(r'conjugate-matrix-count">(\d+)<', row)[:3]]
+
+
+def untried(page):
+    """The tenses offered under "Tenses you haven't practiced yet"."""
+    form = re.search(r'id="conjugate-untried-form">(.*?)</form>', page, re.S)
+    return re.findall(r'name="tenses" value="([^"]+)"', form[1]) if form else []
+
+
+def test_tenses_never_practised_are_shown_though_not_ticked(client):
+    """Someone who had only drilled the present was told "0 unpracticed",
+    because only the ticked tenses were counted, and the page ticks just the
+    present on every visit."""
+    every = [t["key"] for t in conj_tenses("es")]
+    add_verb(SAMPLE_USER["sub"], "comer")
+    login(client)
+    assert untried(client.get("/es/conjugate").get_data(as_text=True)) == []
+
+    start(client, tense=PRESENT)
+    answer, _, _ = current(client)
+    client.post("/es/conjugate/practice", data={"answer": answer})
+    page = client.get("/es/conjugate").get_data(as_text=True)
+    assert tense_counts(page) == [len(every) - 1, 0, 0]
+    # By usefulness, below the folded insights, with a way to learn them first.
+    assert untried(page) == [k for k in every if k != PRESENT]
+    assert page.index("conjugate-untried-form") > page.index("conjugate-stats-data")
+    assert 'href="/es/learn/conjugations"' in page
+
+    # Pressing one starts a round on it alone, without vosotros; after its
+    # first answer it has moved from the list to the insights, weak here.
+    start(client, tense=FUTURE, include_vosotros="0")
+    assert (state(client)["tenses"], state(client)["persons"]) == ([FUTURE], PERSONS)
+    current(client)
+    client.post("/es/conjugate/practice", data={"answer": "zzzwrong"})
+    page = client.get("/es/conjugate").get_data(as_text=True)
+    assert tense_counts(page) == [len(every) - 2, 1, 0]
+    assert FUTURE not in untried(page)
+
+    # Nothing left to try, nothing shown.
+    for key in untried(page):
+        tally(key, 0, "1")
+    page = client.get("/es/conjugate").get_data(as_text=True)
+    assert tense_counts(page) == [0, 1, 0]
+    assert "conjugate-untried" not in page
+
+
+def test_a_tense_the_users_verbs_lack_is_not_offered(client):
+    """ "can" has no continuous: a button for it could only say that there is
+    nothing to ask."""
+    with flask_app.app_context():
+        db.session.add(
+            VerbCard(
+                user_sub=SAMPLE_USER["sub"],
+                lang="en",
+                infinitive="can",
+                times_practiced=1,
+                recent_results="1",
+            )
+        )
+        db.session.commit()
+    login(client)
+    offered = untried(client.get("/en/conjugate").get_data(as_text=True))
+    assert "present-simple" in offered and "present-continuous" not in offered
+    for key in offered:
+        client.post("/en/conjugate/practice/start", data={"tenses": [key]})
+        assert state(client)["tenses"] == [key]
+
+    client.post("/api/verbs", json={"infinitive": "go", "lang": "en"})
+    page = client.get("/en/conjugate").get_data(as_text=True)
+    assert untried(page) == [t["key"] for t in conj_tenses("en")]
 
 
 def test_a_tense_is_scored_on_recent_attempts_like_a_verb(client):

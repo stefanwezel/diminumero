@@ -5876,13 +5876,16 @@ def _conj_build_matrix(
     selected_tenses: list[str],
     selected_persons: list[int],
 ) -> list[dict]:
-    """Build the insights matrix scoped to the given practice selection.
+    """Build the insights matrix.
 
-    Only the *selected* tenses and persons populate their dimension rows; the
-    verbs row always covers the user's whole verb list (verb scores are global —
-    `ConjugationStat` isn't keyed by verb, so they can't be sliced per tense).
-    Each cell carries the recap parameters for a focused session, where the two
-    "other" dimensions inherit the current selection.
+    The tenses row covers every tense in `by_tense`, ticked or not: counted
+    over the ticked ones alone, "0 unpracticed" was true only of the tenses
+    someone was about to practise anyway. The verbs row covers the user's whole
+    verb list (verb scores are global: `ConjugationStat` isn't keyed by verb, so
+    they can't be sliced per tense), and the pronouns row the *selected*
+    persons, since leaving vosotros out is a choice. Each cell carries the recap
+    parameters for a focused session, where the two "other" dimensions inherit
+    the current selection.
     """
     sel_tenses = [t for t in selected_tenses if t in conj_tense_keys(lang_code)]
     sel_persons = list(selected_persons)
@@ -5891,12 +5894,10 @@ def _conj_build_matrix(
         return {cat: [] for cat in CONJ_MATRIX_CATEGORIES}
 
     tense_members = _empty_cells()
-    for t in conj_tenses(lang_code):
-        if t["key"] not in sel_tenses:
-            continue
-        cat = _conj_category(by_tense[t["key"]]["score"])
+    for key, tally in by_tense.items():
+        cat = _conj_category(tally["score"])
         if cat is not None:
-            tense_members[cat].append(t["key"])
+            tense_members[cat].append(key)
 
     verb_members = _empty_cells()
     for v in verbs:
@@ -5965,21 +5966,23 @@ def _build_conjugate_dashboard_stats(
     dimensions (tenses, verbs, pronouns) × categories (unpracticed, weak,
     needs work).
 
-    The matrix only reflects what's chosen in the practice settings below it:
-    the server renders the initial state for the form defaults (the `default_on`
-    tenses, vosotros off), and `conjugate.js` re-renders it live as the user
-    ticks tenses / toggles vosotros / changes difficulty. The per-tense and
-    per-person aggregates plus the verb list are emitted as JSON for that.
+    Tenses are counted and listed whatever is ticked in the practice form, so
+    the insights can't hide one nobody has ticked; those never practised are
+    `untried_tenses`, the list below the box, in the configured order (by
+    usefulness). The form still decides what a recap of verbs or pronouns asks,
+    and whether vosotros counts: the server renders the matrix for the form's
+    defaults (the `default_on` tenses, vosotros off), and `conjugate.js` redraws
+    it as they change, from the aggregates and verb list emitted as JSON.
 
     Verbs are scored from `VerbCard`; tenses and pronouns are aggregated from
     `ConjugationStat` rows (per user/lang/tense/person), and like a verb (and a
     card) they are scored on recent attempts, so all three rows of the matrix
     mean the same thing by "weak".
 
-    Below the matrix, each selected tense and pronoun is listed with its score
-    ring, weakest first, as the cards dashboard lists its cards: the matrix
-    counts them, the lists name them. Verbs aren't listed again there, since
-    the verb list below carries their rings and sorts by score.
+    Below the matrix, each practised tense and each selected pronoun is listed
+    with its score ring, weakest first, as the cards dashboard lists its cards:
+    the matrix counts them, the lists name them. Verbs aren't listed again
+    there, since the verb list below carries their rings and sorts by score.
     """
     total_attempts = sum(v.times_practiced for v in verbs)
     total_correct = sum(v.times_correct for v in verbs)
@@ -5995,9 +5998,17 @@ def _build_conjugate_dashboard_stats(
     for row in stats_rows:
         rows_by_tense.setdefault(row.tense_key, []).append(row)
         rows_by_person.setdefault(row.person_index, []).append(row)
-    by_tense = {
-        t["key"]: _conj_tally(rows_by_tense.get(t["key"], []))
+    default_persons = [p["index"] for p in conj_persons(lang_code) if not p["optional"]]
+    # A tense none of the user's verbs has a form in ("can" has no continuous)
+    # isn't theirs to practise, unless they already have, with other verbs.
+    offered_tenses = [
+        t
         for t in conj_tenses(lang_code)
+        if t["key"] in rows_by_tense
+        or _conj_selection_has_question(lang_code, verbs, [t["key"]], default_persons)
+    ]
+    by_tense = {
+        t["key"]: _conj_tally(rows_by_tense.get(t["key"], [])) for t in offered_tenses
     }
     by_person = {
         p["index"]: _conj_tally(rows_by_person.get(p["index"], []))
@@ -6011,7 +6022,7 @@ def _build_conjugate_dashboard_stats(
             "sublabel": t["label_en"] if t.get("label_native") else "",
             **by_tense[t["key"]],
         }
-        for t in conj_tenses(lang_code)
+        for t in offered_tenses
     ]
     person_items = [
         {
@@ -6025,7 +6036,6 @@ def _build_conjugate_dashboard_stats(
 
     # Initial selection mirrors the practice form's defaults.
     default_tenses = [t["key"] for t in conj_tenses(lang_code) if t["default_on"]]
-    default_persons = [p["index"] for p in conj_persons(lang_code) if not p["optional"]]
     matrix = _conj_build_matrix(
         lang_code, verbs, by_tense, by_person, default_tenses, default_persons
     )
@@ -6069,8 +6079,9 @@ def _build_conjugate_dashboard_stats(
         "matrix": matrix,
         "matrix_categories": list(CONJ_MATRIX_CATEGORIES),
         "tense_scores": _weakest_first(
-            [t for t in tense_items if t["key"] in default_tenses]
+            [t for t in tense_items if t["score"] is not None]
         ),
+        "untried_tenses": [t for t in tense_items if t["score"] is None],
         "person_scores": _weakest_first(
             [p for p in person_items if p["index"] in default_persons]
         ),
@@ -6126,6 +6137,8 @@ def conjugate(lang_code):
         missing_in_cards_count=len(missing),
         missing_in_cards_json=missing_in_cards_json,
         missing_infinitives=missing_infinitives,
+        has_conjugation_materials=lang_code
+        in get_languages_with_conjugation_materials(),
     )
 
 
