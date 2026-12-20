@@ -48,14 +48,9 @@
 <div class="landing-page">
     <div class="hero">
         <img src="{{ url_for('static', filename='logo-512.png') }}" alt="diminumero logo" class="hero-logo" width="512" height="512">
-        <h1 class="title">{{ get_text('seo_h1_index') }}</h1>
-        <p class="subtitle">{{ get_text('language_selection_subtitle') }}</p>
-        <p class="description">
-            {{ get_text('language_selection_description') }}
-        </p>
+        <h1 class="subtitle landing-heading">{{ get_text('language_selection_subtitle') }}</h1>
 
         <aside class="new-feature-callout" aria-label="{{ get_text('home_conjugate_title') }}">
-            <span class="new-feature-badge">{{ get_text('home_conjugate_badge') }}</span>
             <div class="new-feature-text">
                 <h2 class="new-feature-title">{{ get_text('home_conjugate_title') }}</h2>
                 <p class="new-feature-body">{{ get_text('home_conjugate_body') }}</p>

@@ -230,6 +230,16 @@ body {
     line-height: 1.6;
 }
 
+/* The landing page's one line of text: its heading, at a subtitle's size. */
+.subtitle.landing-heading {
+    margin-bottom: 40px;
+}
+@media (max-width: 768px) {
+    .subtitle.landing-heading {
+        margin-bottom: 20px;
+    }
+}
+
 /* Magnitude Dial */
 .magnitude-dial-section {
     background: linear-gradient(135deg, #FFFFFF 0%, #F2F3AE 100%);
@@ -3265,22 +3275,6 @@ html {
     border-radius: 16px;
     box-shadow: 0 10px 28px rgba(252, 158, 79, 0.18);
     text-align: left;
-}
-
-.new-feature-badge {
-    position: absolute;
-    top: -10px;
-    right: -10px;
-    padding: 3px 8px;
-    background: #E54F6D;
-    color: #fff;
-    font-size: 14px;
-    font-weight: 800;
-    letter-spacing: 0.75px;
-    border-radius: 12px;
-    line-height: 1;
-    box-shadow: 0 3px 9px rgba(0,0,0,0.25);
-    animation: themeBadgePulse 1.8s ease-in-out infinite;
 }
 
 .new-feature-text {
