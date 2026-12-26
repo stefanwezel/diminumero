@@ -5991,12 +5991,18 @@ def _build_conjugate_dashboard_stats(
         rows_by_person.setdefault(row.person_index, []).append(row)
     default_persons = [p["index"] for p in conj_persons(lang_code) if not p["optional"]]
     # A tense none of the user's verbs has a form in ("can" has no continuous)
-    # isn't theirs to practise, unless they already have, with other verbs.
+    # isn't theirs to practise. One they practised with verbs since removed
+    # keeps its score in the list below the matrix, but isn't counted in it: a
+    # recap would have nothing to ask.
+    askable_tenses = {
+        t["key"]
+        for t in conj_tenses(lang_code)
+        if _conj_selection_has_question(lang_code, verbs, [t["key"]], default_persons)
+    }
     offered_tenses = [
         t
         for t in conj_tenses(lang_code)
-        if t["key"] in rows_by_tense
-        or _conj_selection_has_question(lang_code, verbs, [t["key"]], default_persons)
+        if t["key"] in rows_by_tense or t["key"] in askable_tenses
     ]
     by_tense = {
         t["key"]: _conj_tally(rows_by_tense.get(t["key"], [])) for t in offered_tenses
@@ -6011,6 +6017,7 @@ def _build_conjugate_dashboard_stats(
             # The checklist's two names: the language's own, then English.
             "label": t.get("label_native") or t["label_en"],
             "sublabel": t["label_en"] if t.get("label_native") else "",
+            "askable": t["key"] in askable_tenses,
             **by_tense[t["key"]],
         }
         for t in offered_tenses
@@ -6028,7 +6035,12 @@ def _build_conjugate_dashboard_stats(
     # Initial selection mirrors the practice form's defaults.
     default_tenses = [t["key"] for t in conj_tenses(lang_code) if t["default_on"]]
     matrix = _conj_build_matrix(
-        lang_code, verbs, by_tense, by_person, default_tenses, default_persons
+        lang_code,
+        verbs,
+        {key: tally for key, tally in by_tense.items() if key in askable_tenses},
+        by_person,
+        default_tenses,
+        default_persons,
     )
 
     # Client-side payload: full per-tense / per-person aggregates plus the verb

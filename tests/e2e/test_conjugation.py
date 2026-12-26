@@ -266,9 +266,12 @@ def test_a_tense_never_practised_is_a_press_away(me):
 
     form = page.locator("#conjugate-practice-form")
     form.locator("input[name=difficulty][value=hardcore]").check()
+    form.locator("input[name=sampling_mode][value=random]").check()
     form.locator("input[name=include_vosotros]").check()
     form.locator("input[name=count]").fill("6")
-    buttons.filter(has_text="Futuro").click()
+    with page.expect_request("**/es/conjugate/practice/start") as started:
+        buttons.filter(has_text="Futuro").click()
+    assert "sampling_mode=random" in started.value.post_data
     expect(page).to_have_url(re.compile(r"/es/conjugate/practice$"))
     expect(page.locator(".progress-info")).to_contain_text("1 / 6")
     expect(page.locator("#hintBtn")).to_have_count(0)  # hardcore
@@ -288,6 +291,31 @@ def test_a_tense_never_practised_is_a_press_away(me):
     page.goto("/es/conjugate")
     expect(buttons).to_have_count(8)
     expect(buttons.filter(has_text="Futuro")).to_have_count(0)
+
+
+def test_a_tense_whose_verbs_were_removed_offers_no_recap(me):
+    """The script redraws the matrix, so it has to leave the tense out too:
+    "can" has no continuous, and the verb it was practised with is gone."""
+    missed = {"times_practiced": 1, "recent_results": "0"}
+    owner = {"user_sub": E2E_USER["sub"], "lang": "en"}
+    with flask_app.app_context():
+        db.session.add(VerbCard(infinitive="can", **owner, **missed))
+        for tense in ("present-simple", "present-continuous"):
+            db.session.add(
+                ConjugationStat(tense_key=tense, person_index=0, **owner, **missed)
+            )
+        db.session.commit()
+    me.login()
+    page = me.page
+    page.goto("/en/conjugate")
+    page.locator(".conjugate-stats-summary").click()
+    expect(page.locator("#conjugate-scores-tenses li")).to_have_count(2)
+    weak = page.locator("#conjugate-matrix .conjugate-matrix-row").nth(1)
+    weak = weak.locator(".conjugate-matrix-cell").nth(1)
+    expect(weak.locator(".conjugate-matrix-count")).to_have_text("1")
+    recap = weak.locator("input[name=tenses]")
+    expect(recap).to_have_count(1)
+    expect(recap).to_have_value("present-simple")
 
 
 def test_a_verb_challenge_is_played_by_a_friend_without_an_account(people):

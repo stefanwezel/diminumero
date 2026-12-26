@@ -438,7 +438,12 @@
                 return selPersons.indexOf(p.index) !== -1;
             });
 
-            const tenseM = bucket(data.tenses, scoreOf);
+            // Not a tense practised with verbs since removed, which no verb left
+            // has a form in: its recap would have nothing to ask.
+            const tenseM = bucket(
+                data.tenses.filter(function (t) { return t.askable; }),
+                scoreOf
+            );
             const verbM = bucket(data.verbs, scoreOf);
             const personM = bucket(personItems, scoreOf);
 
@@ -590,12 +595,13 @@
 
         // A recap, or a tense never practised, starts a round with the practice
         // form's difficulty, reveal mode and length, read as it is pressed (the
-        // latter with its vosotros too: a recap names its persons). The count
+        // latter with its sampling and vosotros too: a recap is always
+        // prioritized, and names its persons). The count
         // doesn't change the matrix, so a change to it redraws nothing: a count
         // typed and then left by clicking a recap button fires its change on
         // that click, and a redraw then would take the button away from under it.
-        function syncRecap(form) {
-            ['difficulty', 'reveal_mode'].forEach(function (name) {
+        function syncRecap(form, radios) {
+            radios.forEach(function (name) {
                 const chosen = practiceForm.querySelector('input[name="' + name + '"]:checked');
                 const field = form.querySelector('input[name="' + name + '"]');
                 if (chosen && field) field.value = chosen.value;
@@ -609,11 +615,15 @@
         }
 
         matrixEl.addEventListener('submit', function (e) {
-            if (e.target.classList.contains('conjugate-matrix-recap-form')) syncRecap(e.target);
+            if (e.target.classList.contains('conjugate-matrix-recap-form')) {
+                syncRecap(e.target, ['difficulty', 'reveal_mode']);
+            }
         });
         const untriedForm = document.getElementById('conjugate-untried-form');
         if (untriedForm) {
-            untriedForm.addEventListener('submit', function () { syncRecap(untriedForm); });
+            untriedForm.addEventListener('submit', function () {
+                syncRecap(untriedForm, ['difficulty', 'reveal_mode', 'sampling_mode']);
+            });
         }
         practiceForm.addEventListener('change', function (e) {
             if (e.target && e.target.name === 'count') return;

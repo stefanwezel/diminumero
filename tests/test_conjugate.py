@@ -417,6 +417,36 @@ def test_a_tense_the_users_verbs_lack_is_not_offered(client):
     assert untried(page) == [t["key"] for t in conj_tenses("en")]
 
 
+def test_a_tense_whose_verbs_were_removed_keeps_its_score_but_no_recap(client):
+    """Practised with "go", which is gone: "can" has no continuous, so a recap
+    of it could only come back saying there is nothing to ask."""
+    login(client)
+    client.post("/api/verbs", json={"infinitive": "can", "lang": "en"})
+    go = client.post("/api/verbs", json={"infinitive": "go", "lang": "en"}).get_json()
+    client.post("/en/conjugate/practice/start", data={"tenses": ["present-continuous"]})
+    client.get("/en/conjugate/practice")
+    client.post("/en/conjugate/practice", data={"answer": "zzzwrong"})
+    # A miss on "can" too, so the insights are still there without "go".
+    with flask_app.app_context():
+        can = VerbCard.query.filter_by(infinitive="can").one()
+        can.times_practiced = 1
+        can.record_attempt(False)
+        db.session.commit()
+    page = client.get("/en/conjugate").get_data(as_text=True)
+    assert tense_counts(page)[1] == 1
+
+    assert client.delete(f"/api/verbs/{go['verb']['id']}").status_code == 200
+    page = client.get("/en/conjugate").get_data(as_text=True)
+    assert tense_counts(page)[1] == 0
+    blob = re.search(r'id="conjugate-stats-data">(.*?)</script>', page, re.S)[1]
+    tenses = {t["key"]: t for t in json.loads(blob)["tenses"]}
+    assert not tenses["present-continuous"]["askable"]
+    assert tenses["present-simple"]["askable"]
+    scores = page.split('id="conjugate-scores-tenses"')[1].split("</ul>")[0]
+    assert tenses["present-continuous"]["label"] in scores
+    assert "present-continuous" not in untried(page)
+
+
 def test_a_tense_is_scored_on_recent_attempts_like_a_verb(client):
     """Thirty early misses don't keep a tense weak once it is answered right,
     just as they wouldn't a card or a verb: the matrix's three rows (and the
