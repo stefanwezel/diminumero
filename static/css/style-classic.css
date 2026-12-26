@@ -230,6 +230,16 @@ body {
     line-height: 1.6;
 }
 
+/* The landing page's one line of text: its heading, at a subtitle's size. */
+.subtitle.landing-heading {
+    margin-bottom: 40px;
+}
+@media (max-width: 768px) {
+    .subtitle.landing-heading {
+        margin-bottom: 20px;
+    }
+}
+
 /* Magnitude Dial */
 .magnitude-dial-section {
     background: linear-gradient(135deg, #FFFFFF 0%, #F2F3AE 100%);
@@ -3267,22 +3277,6 @@ html {
     text-align: left;
 }
 
-.new-feature-badge {
-    position: absolute;
-    top: -10px;
-    right: -10px;
-    padding: 3px 8px;
-    background: #E54F6D;
-    color: #fff;
-    font-size: 14px;
-    font-weight: 800;
-    letter-spacing: 0.75px;
-    border-radius: 12px;
-    line-height: 1;
-    box-shadow: 0 3px 9px rgba(0,0,0,0.25);
-    animation: themeBadgePulse 1.8s ease-in-out infinite;
-}
-
 .new-feature-text {
     flex: 1;
     min-width: 0;
@@ -3899,6 +3893,74 @@ html {
     .conjugate-scores {
         grid-template-columns: 1fr;
     }
+}
+
+/* The tenses never practised, under the insights and never folded away. Each
+   is a button that starts a round on it; the first is the one to try next. */
+.conjugate-untried {
+    margin: 0 0 24px;
+    padding: 16px 18px;
+    background: #FFFFFF;
+    border: 1px solid #E2E2E8;
+    border-radius: 12px;
+}
+.conjugate-untried-heading {
+    margin: 0 0 4px;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #020122;
+}
+.conjugate-untried-hint {
+    margin: 0 0 12px;
+    font-size: 0.95rem;
+    color: #4a4a55;
+}
+.conjugate-untried-hint a {
+    color: #654F6F;
+    white-space: nowrap;
+}
+.conjugate-untried-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+}
+.conjugate-untried-btn {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    padding: 8px 14px;
+    font: inherit;
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-align: start;
+    color: #020122;
+    background: #F4F4F6;
+    border: 1px solid #D5D5DD;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+.conjugate-untried-btn:hover {
+    background: #FFF3E8;
+    border-color: #FC9E4F;
+}
+.conjugate-untried-sub {
+    font-size: 0.85em;
+    font-weight: 400;
+    color: #6a6a75;
+}
+.conjugate-untried-btn-next {
+    border-color: #FC9E4F;
+}
+.conjugate-untried-next {
+    padding: 1px 8px;
+    font-size: 0.75em;
+    font-weight: 700;
+    color: #020122;
+    background: #FC9E4F;
+    border-radius: 999px;
 }
 
 /* The verb list's sort, right-aligned above it (on /cards it sits in the
@@ -4673,6 +4735,9 @@ html {
     font-size: 0.78rem;
     line-height: 1.4;
     color: #4a4a5e;
+}
+.preset-share-hint a {
+    color: #654F6F;
 }
 .preset-share-row {
     display: flex;

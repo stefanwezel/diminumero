@@ -192,18 +192,21 @@ def test_the_insights_name_each_tense_and_the_verb_list_sorts(me):
     expect(page.locator("#cards-sort-select")).to_have_value("score_asc")
     expect(names).to_have_text(["comer", "vivir", "hablar"])
 
-    # The insights list what is ticked, weakest first, and follow the ticks.
+    # The insights list every practised tense, weakest first, though only the
+    # present is ticked, and count the others; ticking one changes neither.
     page.locator(".conjugate-stats-summary").click()
-    tenses = page.locator("#conjugate-scores-tenses .cards-dashboard-toplist-item")
-    expect(tenses).to_have_count(1)
-    expect(tenses.first).to_contain_text("Presente")
-    expect(tenses.first.locator(".cards-progress-text")).to_have_text("100%")
     form = page.locator("#conjugate-practice-form")
-    form.locator(f"input[name=tenses][value='{FUTURE}']").check()
-    expect(tenses.locator(".cards-dashboard-toplist-front")).to_have_text(
-        ["Futuro", "Presente"]
-    )
+    tenses = page.locator("#conjugate-scores-tenses .cards-dashboard-toplist-item")
+    tense_row = page.locator("#conjugate-matrix [role=row]").nth(1)
+    counts = tense_row.locator(".conjugate-matrix-count")
+    for _ in range(2):
+        expect(tenses.locator(".cards-dashboard-toplist-front")).to_have_text(
+            ["Futuro", "Presente"]
+        )
+        expect(counts).to_have_text(["8", "1", "0"])
+        form.locator("input[name=tenses][value='condicional/presente']").check()
     expect(tenses.first.locator(".cards-progress-text")).to_have_text("0%")
+    expect(tenses.last.locator(".cards-progress-text")).to_have_text("100%")
     persons = page.locator("#conjugate-scores-persons .cards-dashboard-toplist-front")
     expect(persons).to_have_count(5)
     expect(persons.last).to_have_text("yo")  # the only one practised: 10/14
@@ -214,7 +217,6 @@ def test_the_insights_name_each_tense_and_the_verb_list_sorts(me):
     # reveal it moves on with a click when the form says so.
     form.locator("input[name=reveal_mode][value=click]").check()
     form.locator("input[name=count]").fill("3")
-    tense_row = page.locator("#conjugate-matrix [role=row]").nth(1)
     tense_row.locator("[role=cell]").nth(1).get_by_role("button").click()
     expect(page).to_have_url(re.compile(r"/es/conjugate/practice$"))
     expect(page.locator(".progress-info")).to_contain_text("1 / 3")
@@ -224,6 +226,96 @@ def test_the_insights_name_each_tense_and_the_verb_list_sorts(me):
     expect(page.locator("#revealInput")).to_have_count(0)
     page.locator(".reveal-modal-next").click()
     expect(page.locator(".progress-info")).to_contain_text("2 / 3")
+
+
+def test_a_tense_never_practised_is_a_press_away(me):
+    """Seen without opening the insights, and started on its own with the
+    practice form's settings, whatever tense is ticked there."""
+    with flask_app.app_context():
+        db.session.add(
+            VerbCard(
+                user_sub=E2E_USER["sub"],
+                lang="es",
+                infinitive="comer",
+                times_practiced=1,
+                times_correct=1,
+                recent_results="1",
+            )
+        )
+        db.session.add(
+            ConjugationStat(
+                user_sub=E2E_USER["sub"],
+                lang="es",
+                tense_key=PRESENT,
+                person_index=0,
+                times_practiced=1,
+                times_correct=1,
+                recent_results="1",
+            )
+        )
+        db.session.commit()
+    me.login()
+    page = me.page
+    page.goto("/es/conjugate")
+    buttons = page.locator("#conjugate-untried-form button")
+    expect(page.locator("#conjugate-matrix")).to_be_hidden()
+    expect(buttons).to_have_count(9)
+    expect(buttons.first).to_be_visible()
+    expect(buttons.first).to_contain_text("Next up")
+    expect(buttons.first).to_contain_text("Pretérito indefinido")
+
+    form = page.locator("#conjugate-practice-form")
+    form.locator("input[name=difficulty][value=hardcore]").check()
+    form.locator("input[name=sampling_mode][value=random]").check()
+    form.locator("input[name=include_vosotros]").check()
+    form.locator("input[name=count]").fill("6")
+    with page.expect_request("**/es/conjugate/practice/start") as started:
+        buttons.filter(has_text="Futuro").click()
+    assert "sampling_mode=random" in started.value.post_data
+    expect(page).to_have_url(re.compile(r"/es/conjugate/practice$"))
+    expect(page.locator(".progress-info")).to_contain_text("1 / 6")
+    expect(page.locator("#hintBtn")).to_have_count(0)  # hardcore
+    # One verb, one tense, six questions: vosotros has to be among them.
+    asked = set()
+    for done in range(1, 7):
+        expect(page.locator(".conjugate-prompt-tense")).to_contain_text("Future")
+        asked.add(page.locator(".conjugate-prompt-pronoun").inner_text().strip())
+        person = PERSONS[page.locator(".conjugate-prompt-pronoun").inner_text().strip()]
+        page.locator("#answerInput").fill(pool.get_verb_forms("comer")[FUTURE][person])
+        page.locator("#answerInput").press("Enter")
+        if done < 6:
+            expect(page.locator(".progress-info")).to_contain_text(f"{done + 1} / 6")
+    assert asked == set(PERSONS)
+    expect(page).to_have_url(re.compile(r"/es/conjugate/practice/results$"))
+
+    page.goto("/es/conjugate")
+    expect(buttons).to_have_count(8)
+    expect(buttons.filter(has_text="Futuro")).to_have_count(0)
+
+
+def test_a_tense_whose_verbs_were_removed_offers_no_recap(me):
+    """The script redraws the matrix, so it has to leave the tense out too:
+    "can" has no continuous, and the verb it was practised with is gone."""
+    missed = {"times_practiced": 1, "recent_results": "0"}
+    owner = {"user_sub": E2E_USER["sub"], "lang": "en"}
+    with flask_app.app_context():
+        db.session.add(VerbCard(infinitive="can", **owner, **missed))
+        for tense in ("present-simple", "present-continuous"):
+            db.session.add(
+                ConjugationStat(tense_key=tense, person_index=0, **owner, **missed)
+            )
+        db.session.commit()
+    me.login()
+    page = me.page
+    page.goto("/en/conjugate")
+    page.locator(".conjugate-stats-summary").click()
+    expect(page.locator("#conjugate-scores-tenses li")).to_have_count(2)
+    weak = page.locator("#conjugate-matrix .conjugate-matrix-row").nth(1)
+    weak = weak.locator(".conjugate-matrix-cell").nth(1)
+    expect(weak.locator(".conjugate-matrix-count")).to_have_text("1")
+    recap = weak.locator("input[name=tenses]")
+    expect(recap).to_have_count(1)
+    expect(recap).to_have_value("present-simple")
 
 
 def test_a_verb_challenge_is_played_by_a_friend_without_an_account(people):

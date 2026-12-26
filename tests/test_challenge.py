@@ -922,7 +922,7 @@ class TestFlow:
         score played after it was sent must reach them all the same."""
         response = client.post(
             "/challenge",
-            data={"lang": "es", "kind": "numbers", "name": "Alex", "share": "1"},
+            data={"lang": "es", "kind": "numbers", "name": "Alex"},
         )
         sender_page = client.get(response.location).get_data(as_text=True)
         sent = re.search(
@@ -1295,7 +1295,7 @@ class TestOnePlayerOneScore:
         assert client.get("/es/quiz/advanced").status_code == 200
         mid_round = client.post(
             "/challenge",
-            data={"lang": "es", "kind": "numbers", "name": "Robert", "share": "1"},
+            data={"lang": "es", "kind": "numbers", "name": "Robert"},
         )
         assert mid_round.location.endswith("/share")
         _play(client)
@@ -1683,30 +1683,22 @@ class TestStartNow:
         data.update(fields)
         return client.post("/challenge", data=data)
 
-    def test_start_and_share_come_before_the_settings(self, client):
+    def test_start_is_the_only_button_and_comes_before_the_settings(self, client):
+        """With a Share beside it, nobody could tell what the difference was."""
         html = client.get("/challenge").get_data(as_text=True)
         start = re.search(r"<button[^>]*id=\"challenge-go\"[^>]*>", html).group(0)
-        share = re.search(
-            r"<button[^>]*id=\"challenge-share-first\"[^>]*>", html
-        ).group(0)
         assert 'form="challenge-form"' in start and 'name="go"' in start
-        assert 'form="challenge-form"' in share and 'name="share"' in share
-        settings = html.index('class="challenge-langs"')
-        assert html.index('id="challenge-go"') < settings
-        assert html.index('id="challenge-share-first"') < settings
-
-    def test_the_pair_closes_the_form_too(self, client):
-        html = client.get("/challenge").get_data(as_text=True)
-        assert html.count('name="go"') == 2 and html.count('name="share"') == 2
+        assert html.index('id="challenge-go"') < html.index('class="challenge-langs"')
+        submits = re.findall(r'<button[^>]*form="challenge-form"[^>]*>', html)
+        assert submits == [start]
         form = html[html.index('id="challenge-form"') : html.index("</form>")]
-        assert 'name="go"' in form and 'name="share"' in form
+        assert "<button" not in form
 
     def test_start_explains_itself_only_as_a_tooltip(self, client):
         html = client.get("/challenge").get_data(as_text=True)
-        tip = 'title="You get the link to send when you finish."'
-        starts = re.findall(r'<button[^>]*name="go"[^>]*>', html)
-        assert len(starts) == 2 and all(tip in b for b in starts)
-        assert html.count("You get the link to send when you finish.") == 2
+        start = re.search(r'<button[^>]*name="go"[^>]*>', html).group(0)
+        assert 'title="You get the link to send when you finish."' in start
+        assert html.count("You get the link to send when you finish.") == 1
 
     def test_summary_names_the_preselected_settings(self, client):
         client.get("/de")
@@ -1753,36 +1745,23 @@ class TestStartNow:
         [result] = _scores(result_url)
         assert result.name == "Alex"
 
-    def test_share_opens_the_page_with_the_link_first(self, client):
-        response = client.post(
-            "/challenge", data={"lang": "es", "kind": "numbers", "share": "1"}
-        )
-        assert response.status_code == 303 and "/challenge/" in response.location
-        html = client.get(response.location).get_data(as_text=True)
+    def test_leaving_before_an_answer_gives_the_link_without_playing(self, client):
+        """The way to send a challenge without playing it first, now that the
+        form has no Share: the sender's page, with the link and Start."""
+        self._go(client, name="Alex")
+        client.get("/es/quiz/advanced")
+        left = client.get("/es/results")
+        assert left.status_code == 302 and left.location.endswith("/share")
+        html = client.get(left.location).get_data(as_text=True)
         assert _h1(html) == "Your challenge is ready"
-        assert "data-share-focus" in html
-        assert html.index('id="challenge-share-url"') < html.index(
-            'class="challenge-start"'
-        )
-        # Once: a reload is the ordinary ready page again.
-        html = client.get(response.location).get_data(as_text=True)
-        assert "data-share-focus" not in html
-        assert html.index('class="challenge-start"') < html.index(
-            'id="challenge-share-url"'
-        )
-
-    def test_share_does_not_touch_the_link(self, client):
-        response = client.post(
-            "/challenge", data={"lang": "es", "kind": "numbers", "share": "1"}
-        )
-        assert "?" not in response.location
-        html = client.get(response.location).get_data(as_text=True)
+        assert 'class="challenge-start"' in html
         url = re.search(r'id="challenge-share-url"[^>]*value="([^"]+)"', html, re.S)
-        assert url and "share" not in url.group(1)
+        assert url.group(1).endswith(left.location.removesuffix("/share"))
 
     def test_without_go_it_still_shows_the_ready_page(self, client):
         response = client.post("/challenge", data={"lang": "es", "kind": "numbers"})
         assert response.status_code == 303 and "/challenge/" in response.location
+        assert "?" not in response.location
 
     def test_a_friend_accepting_is_told_so(self, client, friend):
         url = _create(client)

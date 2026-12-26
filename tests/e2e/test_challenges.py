@@ -95,11 +95,18 @@ FAKE_SHARE_SHEET = """
 """
 
 
+def start_and_leave(page):
+    """Make the challenge the form is set to and get its link without playing:
+    Start, then Exit before the first answer, onto the sender's page."""
+    page.locator("#challenge-go").click()
+    page.get_by_role("button", name="Exit").click()
+    expect(page).to_have_url(re.compile(r"/challenge/[^/]+/share$"))
+
+
 def make_a_challenge_to_share(page):
     page.goto("/challenge?lang=es")
     page.locator("input[name=kind][value=numbers]").check()
-    page.locator("#challenge-share-first").click()
-    expect(page).to_have_url(re.compile(r"/challenge/[^/]+/share$"))
+    start_and_leave(page)
 
 
 def test_the_link_is_sent_with_one_button_share_on_a_phone_copy_elsewhere(people):
@@ -116,7 +123,6 @@ def test_the_link_is_sent_with_one_button_share_on_a_phone_copy_elsewhere(people
     make_a_challenge_to_share(page)
     share = page.locator("#challenge-share-native")
     expect(share).to_be_visible()
-    expect(share).to_be_focused()
     expect(page.locator("#challenge-share-copy")).to_be_hidden()
     share.click()
     link = page.locator("#challenge-share-url").input_value()
@@ -154,7 +160,6 @@ def test_the_link_is_sent_with_one_button_share_on_a_phone_copy_elsewhere(people
     make_a_challenge_to_share(page)
     copy = page.locator("#challenge-share-copy")
     expect(copy).to_be_visible()
-    expect(copy).to_be_focused()
     expect(page.locator("#challenge-share-native")).to_be_hidden()
     copy.click()
     expect(copy).to_have_text("Copied!")
@@ -166,7 +171,7 @@ def test_the_link_is_sent_with_one_button_share_on_a_phone_copy_elsewhere(people
     expect(copy).to_have_text("Copy link")
 
 
-def test_the_form_remembers_its_settings_and_share_puts_the_link_first(people):
+def test_the_form_remembers_its_settings(people):
     maker = people()
     page = maker.page
     page.goto("/challenge?lang=fr")
@@ -176,21 +181,9 @@ def test_the_form_remembers_its_settings_and_share_puts_the_link_first(people):
     page.locator("input[name=kind][value=numbers]").check()
     page.locator("input[name=difficulty][value=advanced]").check()
     page.locator("#challenge-name").fill("Noor")
-    page.locator("#challenge-share-first").click()
-
-    expect(page).to_have_url(re.compile(r"/challenge/[^/]+/share$"))
+    start_and_leave(page)
     expect(page.locator(".challenge-title")).to_have_text("Your challenge is ready")
-    # Arrived by Share: the link comes before Start, with the keyboard on Copy.
-    share = page.locator(".challenge-share")
-    start = page.locator("form.challenge-start")
-    assert share.bounding_box()["y"] < start.bounding_box()["y"]
-    expect(page.locator("#challenge-share-copy")).to_be_focused()
-    expect(page.locator("#challenge-share-native")).to_be_hidden()
     link = page.locator("#challenge-share-url").input_value()
-
-    # Reloading it is no longer "just arrived": Start is first again.
-    page.reload()
-    assert start.bounding_box()["y"] < share.bounding_box()["y"]
 
     # The browser (not the session) remembers the settings for next time,
     # even in a fresh tab of the same profile.
@@ -221,7 +214,7 @@ def test_a_listening_challenge_autoplays_and_back_returns_to_its_page(people):
     page = people().page
     page.goto("/challenge?lang=es&kind=listening")
     expect(page.locator("input[name=kind][value=listening]")).to_be_checked()
-    page.locator("#challenge-share-first").click()
+    start_and_leave(page)
     link = page.locator("#challenge-share-url").input_value()
 
     friend = people().page
@@ -253,10 +246,19 @@ def test_surprise_me_starts_a_round_the_server_was_told_about(page):
     expect(page.locator("input[name=kind][value=surprise]")).to_be_checked()
 
 
+def test_enter_in_the_name_field_starts_the_round(page):
+    """Start is at the top of the page; someone who ends on the last field
+    needn't scroll back to it."""
+    page.goto("/challenge?lang=es&kind=numbers&difficulty=easy")
+    page.locator("#challenge-name").fill("Noor")
+    page.locator("#challenge-name").press("Enter")
+    expect(page).to_have_url(re.compile(r"/es/quiz/easy$"))
+
+
 def test_exit_before_answering_scores_nothing(people):
     page = people().page
     page.goto("/challenge?lang=es&kind=numbers&difficulty=easy")
-    page.locator("#challenge-share-first").click()
+    start_and_leave(page)
     link = page.locator("#challenge-share-url").input_value()
 
     friend = people().page
@@ -397,8 +399,7 @@ def test_share_a_quiz_on_traditional_welsh_makes_a_traditional_challenge(people)
     expect(page.locator("#challenge-system")).to_be_visible()
     expect(summary).to_contain_text("Ugeiniol")
 
-    page.locator("#challenge-share-first").click()
-    expect(page).to_have_url(re.compile(r"/challenge/[^/]+/share$"))
+    start_and_leave(page)
     expect(page.locator(".container")).to_contain_text("Ugeiniol")
 
     # The browser remembers it, over the system the session drills in…

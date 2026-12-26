@@ -376,12 +376,10 @@
     });
 
     // ----- Insights matrix (reactive to the practice settings) -------------
-    // The matrix mirrors what's selected in the practice form above it: only the
-    // ticked tenses and the vosotros toggle feed the tense / pronoun rows, and
-    // recap buttons inherit the current tenses, persons, difficulty, reveal mode
-    // and round length. The verb row always covers every verb (verb scores aren't
-    // sliceable per tense). The tense and pronoun lists under it follow the same
-    // selection.
+    // The tense and verb rows cover every tense and verb, ticked or not; the
+    // pronoun row, and the pronoun list under the matrix, follow the vosotros
+    // toggle. Recap buttons inherit the form's tenses (for verbs and pronouns),
+    // persons, difficulty, reveal mode and round length.
 
     (function initMatrix() {
         const matrixEl = document.getElementById('conjugate-matrix');
@@ -436,14 +434,16 @@
             const selTenses = sel.tenses;
             const selPersons = sel.persons;
 
-            const tenseItems = data.tenses.filter(function (t) {
-                return selTenses.indexOf(t.key) !== -1;
-            });
             const personItems = data.persons.filter(function (p) {
                 return selPersons.indexOf(p.index) !== -1;
             });
 
-            const tenseM = bucket(tenseItems, scoreOf);
+            // Not a tense practised with verbs since removed, which no verb left
+            // has a form in: its recap would have nothing to ask.
+            const tenseM = bucket(
+                data.tenses.filter(function (t) { return t.askable; }),
+                scoreOf
+            );
             const verbM = bucket(data.verbs, scoreOf);
             const personM = bucket(personItems, scoreOf);
 
@@ -567,18 +567,14 @@
             });
 
             renderScores(
-                'conjugate-scores-tenses',
-                data.tenses.filter(function (t) { return sel.tenses.indexOf(t.key) !== -1; })
-            );
-            renderScores(
                 'conjugate-scores-persons',
                 data.persons.filter(function (p) { return sel.persons.indexOf(p.index) !== -1; })
             );
         }
 
-        // A list of tenses or pronouns with their rings, weakest first and
-        // unpractised as 0, like app.py's _weakest_first. Array.sort is stable,
-        // so ties keep the configured order.
+        // The pronouns with their rings, weakest first and unpractised as 0,
+        // like app.py's _weakest_first. Array.sort is stable, so ties keep the
+        // configured order.
         function renderScores(listId, items) {
             const list = document.getElementById(listId);
             if (!list) return;
@@ -591,22 +587,21 @@
                 const text = document.createElement('div');
                 text.className = 'cards-dashboard-toplist-text';
                 text.appendChild(makeSpan('cards-dashboard-toplist-front', item.label));
-                if (item.sublabel) {
-                    text.appendChild(makeSpan('cards-dashboard-toplist-back', item.sublabel));
-                }
                 li.appendChild(text);
                 li.appendChild(buildRing(item.score, item.times_practiced, item.times_correct));
                 list.appendChild(li);
             });
         }
 
-        // A recap starts a round with the practice form's difficulty, reveal
-        // mode and length, read as it is pressed. The count doesn't change
-        // the matrix, so a change to it redraws nothing: a count typed and then
-        // left by clicking a recap button fires its change on that click, and
-        // a redraw then would take the button away from under it.
-        function syncRecap(form) {
-            ['difficulty', 'reveal_mode'].forEach(function (name) {
+        // A recap, or a tense never practised, starts a round with the practice
+        // form's difficulty, reveal mode and length, read as it is pressed (the
+        // latter with its sampling and vosotros too: a recap is always
+        // prioritized, and names its persons). The count
+        // doesn't change the matrix, so a change to it redraws nothing: a count
+        // typed and then left by clicking a recap button fires its change on
+        // that click, and a redraw then would take the button away from under it.
+        function syncRecap(form, radios) {
+            radios.forEach(function (name) {
                 const chosen = practiceForm.querySelector('input[name="' + name + '"]:checked');
                 const field = form.querySelector('input[name="' + name + '"]');
                 if (chosen && field) field.value = chosen.value;
@@ -614,11 +609,22 @@
             const count = practiceForm.querySelector('input[name="count"]');
             const field = form.querySelector('input[name="count"]');
             if (count && field && count.value) field.value = count.value;
+            const vosotros = practiceForm.querySelector('input[name="include_vosotros"]');
+            const vosotrosField = form.querySelector('input[name="include_vosotros"]');
+            if (vosotros && vosotrosField) vosotrosField.value = vosotros.checked ? '1' : '0';
         }
 
         matrixEl.addEventListener('submit', function (e) {
-            if (e.target.classList.contains('conjugate-matrix-recap-form')) syncRecap(e.target);
+            if (e.target.classList.contains('conjugate-matrix-recap-form')) {
+                syncRecap(e.target, ['difficulty', 'reveal_mode']);
+            }
         });
+        const untriedForm = document.getElementById('conjugate-untried-form');
+        if (untriedForm) {
+            untriedForm.addEventListener('submit', function () {
+                syncRecap(untriedForm, ['difficulty', 'reveal_mode', 'sampling_mode']);
+            });
+        }
         practiceForm.addEventListener('change', function (e) {
             if (e.target && e.target.name === 'count') return;
             render();
